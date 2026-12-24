@@ -251,6 +251,8 @@
       background: var(--bg, #f4f6fb); transition: opacity .5s ease;
     }
     #bootMask.hide { opacity: 0; pointer-events: none; }
+    /* 遮罩期间锁定文档滚动，防止拖动露出遮罩下面的内容 */
+    html.boot-lock, html.boot-lock body { overflow: hidden !important; overscroll-behavior: none; }
     #bootMask .boot-title { font-size: 26px; font-weight: 700; letter-spacing: .04em; }
     #bootMask .boot-bar {
       width: min(360px, 80vw); height: 10px; border-radius: 999px; overflow: hidden;
@@ -405,9 +407,10 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261224m"></script>
+  <script src="app.js?v=20261224n"></script>
 </body>
 </html>
+
 
 
 

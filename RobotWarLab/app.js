@@ -148,6 +148,27 @@ def on_cycle(sheet, dataframe, cycle, collect):
     statusEl.className = 'status' + (cls ? ' ' + cls : '');
   }
   // 启动遮罩：Python 运行时就绪后淡出；出错则停留在遮罩上显示原因
+  // 移动端兼容：部分手机浏览器 fixed 元素挂在被内容撑大的布局视口上，导致遮罩偏移/可拖动。
+  // 用 visualViewport 把遮罩强制钉在用户实际看到的区域，并锁定文档滚动。
+  const bootMaskEl = document.getElementById('bootMask');
+  if (bootMaskEl) {
+    document.documentElement.classList.add('boot-lock');
+    bootMaskEl.style.touchAction = 'none';
+    bootMaskEl.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+    const vv = window.visualViewport;
+    if (vv) {
+      const fitMask = () => {
+        if (!bootMaskEl.isConnected) return;
+        bootMaskEl.style.width = vv.width + 'px';
+        bootMaskEl.style.height = vv.height + 'px';
+        bootMaskEl.style.left = vv.offsetLeft + 'px';
+        bootMaskEl.style.top = vv.offsetTop + 'px';
+      };
+      fitMask();
+      vv.addEventListener('resize', fitMask);
+      vv.addEventListener('scroll', fitMask);
+    }
+  }
   function hideBootMask(errText) {
     const mask = document.getElementById('bootMask');
     if (!mask || mask.classList.contains('hide')) return;
@@ -161,6 +182,7 @@ def on_cycle(sheet, dataframe, cycle, collect):
     if (fill) fill.style.width = '100%';
     if (pct) pct.textContent = '100%';
     mask.classList.add('hide');
+    document.documentElement.classList.remove('boot-lock');
     setTimeout(() => mask.remove(), 600);
   }
   // 加载进度：worker 拦截 fetch 上报的字节进度
@@ -1075,6 +1097,7 @@ def on_cycle(sheet, dataframe, cycle, collect):
 
   init();
 })();
+
 
 
 
