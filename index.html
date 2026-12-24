@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>教学 Samples · 导航</title>
+<style>
+  :root {
+    --bg: #f4f6fb; --card: #ffffff; --line: #e3e8f2;
+    --text: #1c2436; --muted: #6b7690; --accent: #2389c3;
+    --shadow: 0 10px 30px rgba(28, 40, 70, 0.10);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    background: var(--bg); color: var(--text); min-height: 100vh;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 48px 24px 64px; }
+  header { text-align: center; margin-bottom: 40px; }
+  header h1 { font-size: 30px; letter-spacing: 1px; }
+  header h1 span { color: var(--accent); }
+  header p { color: var(--muted); margin-top: 10px; font-size: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; }
+  a.card {
+    display: block; background: var(--card); border: 1px solid var(--line);
+    border-radius: 16px; padding: 28px; text-decoration: none; color: inherit;
+    box-shadow: var(--shadow); transition: transform .18s ease, box-shadow .18s ease;
+  }
+  a.card:hover { transform: translateY(-4px); box-shadow: 0 16px 38px rgba(28, 40, 70, 0.16); }
+  .icon {
+    width: 52px; height: 52px; border-radius: 13px; display: flex;
+    align-items: center; justify-content: center; font-size: 26px; margin-bottom: 16px;
+  }
+  .icon-war { background: linear-gradient(135deg, #df5d68, #a13e47); }
+  .icon-viz { background: linear-gradient(135deg, #2389c3, #1d9b73); }
+  .card h2 { font-size: 20px; margin-bottom: 10px; }
+  .card p { color: var(--muted); font-size: 14px; line-height: 1.8; margin-bottom: 16px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+  .tag {
+    font-size: 12px; padding: 3px 10px; border-radius: 999px;
+    background: #eef3fa; color: #45608a;
+  }
+  .enter { color: var(--accent); font-weight: bold; font-size: 14px; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 48px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>教学 <span>Samples</span></h1>
+      <p>高中信息技术 · 互动教学示例集合（GitHub Pages）</p>
+    </header>
+    <div class="grid">
+      <a class="card" href="RobotWarLab/">
+        <div class="icon icon-war">🤖</div>
+        <h2>机器士兵工厂 · RobotWarLab</h2>
+        <p>用 Python + pandas 给传送带上的零件做拣选规划：布尔筛选、排序取前三、品质评分，
+        写出的算法直接变成战场上的机器人士兵——推城堡、看战况、比谁赢得快。</p>
+        <div class="tags">
+          <span class="tag">Python</span><span class="tag">pandas</span>
+          <span class="tag">DataFrame</span><span class="tag">游戏化对战</span><span class="tag">Pyodide</span>
+        </div>
+        <div class="enter">进入示例 →</div>
+      </a>
+      <a class="card" href="WebPythonVisualization/">
+        <div class="icon icon-viz">📈</div>
+        <h2>Python 可视化教学 · WebPythonTutor</h2>
+        <p>浏览器里直接运行 Python 的可视化教学示例：数据图表、交互演示，
+        零安装、零外网，打开页面即可上手。</p>
+        <div class="tags">
+          <span class="tag">Python</span><span class="tag">数据可视化</span>
+          <span class="tag">交互课堂</span><span class="tag">Pyodide</span>
+        </div>
+        <div class="enter">进入示例 →</div>
+      </a>
+    </div>
+    <footer>5YYYY · TutorSamples · 由 GitHub Pages 驱动</footer>
+  </div>
+</body>
+</html>

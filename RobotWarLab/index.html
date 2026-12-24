@@ -1,0 +1,348 @@
+<!doctype html>
+<html data-theme="light" lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>机器士兵工厂 · Python 编程对战</title>
+  <script>
+    // 前置错误捕获：保留完整堆栈用于定位
+    window.addEventListener('error', (e) => {
+      console.error('[RWL error]', e.message, e.filename + ':' + e.lineno + ':' + e.colno,
+        (e.error && e.error.stack) || '(no stack)');
+    }, true);
+    window.addEventListener('unhandledrejection', (e) => {
+      console.error('[RWL rejection]', (e.reason && (e.reason.stack || e.reason.message)) || String(e.reason));
+    });
+  </script>
+  <script src="vendor/pixi.min.js"></script>
+  <script src="vendor/code-editor.bundle.min.js"></script>
+  <script src="game.js?v=20261224a"></script>
+  <style>
+    /* 设计令牌取自 Components/classroom-ui-lab-v1.11.html */
+    :root {
+      --accent: #2389c3;
+      --accent-rgb: 35, 137, 195;
+      --accent-2: #21b6a8;
+      --success: #1d9b73;
+      --warning: #d58b25;
+      --danger: #df5d68;
+      --info: #4388d7;
+      --radius-xs: 7px;
+      --radius-sm: 11px;
+      --radius-md: 16px;
+      --radius-lg: 22px;
+      --radius-xl: 28px;
+      --ease: cubic-bezier(.2,.75,.25,1);
+      --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", "Microsoft YaHei Mono", monospace;
+    }
+    html[data-theme="light"] {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --surface-2: #f7f8fc;
+      --surface-3: #edf0f7;
+      --text: #20263a;
+      --muted: #737d93;
+      --subtle: #9aa3b5;
+      --line: #e6e9f1;
+      --line-strong: #d7dce8;
+      --shadow: 0 10px 30px rgba(30, 43, 80, .055);
+      --shadow-hover: 0 18px 42px rgba(30, 43, 80, .11);
+      --soft-accent: rgba(var(--accent-rgb), .09);
+      --soft-accent-2: rgba(var(--accent-rgb), .15);
+      --sidebar: rgba(255, 255, 255, .84);
+    }
+    html[data-theme="dark"] {
+      --bg: #0d1220;
+      --surface: #151c2d;
+      --surface-2: #1a2337;
+      --surface-3: #222d44;
+      --text: #edf1ff;
+      --muted: #a0acc4;
+      --subtle: #74819c;
+      --line: #29344b;
+      --line-strong: #394660;
+      --shadow: 0 12px 32px rgba(0, 0, 0, .2);
+      --shadow-hover: 0 20px 44px rgba(0, 0, 0, .34);
+      --soft-accent: rgba(var(--accent-rgb), .15);
+      --soft-accent-2: rgba(var(--accent-rgb), .23);
+      --sidebar: rgba(18, 24, 39, .86);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0; color: var(--text); background: var(--bg);
+      font-family: var(--font-sans); font-size: 14px; line-height: 1.55;
+      transition: background .3s, color .3s; padding-bottom: 36px;
+    }
+    button, input, select { font: inherit; }
+    button { cursor: pointer; }
+    ::selection { background: var(--soft-accent-2); }
+    .btn:focus-visible, input:focus-visible, select:focus-visible, .theme-toggle:focus-visible {
+      outline: 3px solid rgba(var(--accent-rgb), .28); outline-offset: 2px;
+    }
+
+    /* 顶栏 */
+    .topbar {
+      position: sticky; top: 0; z-index: 50; height: 68px;
+      display: flex; align-items: center; gap: 14px;
+      padding: 0 clamp(16px, 3vw, 40px);
+      background: var(--sidebar); border-bottom: 1px solid var(--line);
+      backdrop-filter: blur(18px); margin-bottom: 20px;
+    }
+    .brand { display: flex; align-items: center; gap: 11px; }
+    .brand-mark {
+      width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center;
+      color: white; font-weight: 800; letter-spacing: -1px;
+      background: linear-gradient(145deg, var(--accent), color-mix(in srgb, var(--accent), #20cdb8 43%));
+      box-shadow: 0 6px 16px rgba(var(--accent-rgb), .3);
+    }
+    .brand-name { font-weight: 800; letter-spacing: .04em; font-size: 14px; white-space: nowrap; }
+    .brand-name small {
+      display: block; color: var(--muted); font-size: 9px;
+      letter-spacing: .16em; font-weight: 700; margin-top: -2px;
+    }
+    .topbar .sub { color: var(--muted); font-size: 12px; margin-left: 6px; white-space: nowrap; }
+    @media (max-width: 1360px) { .topbar .sub { display: none; } }
+    .top-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+    .status { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+    .status i {
+      width: 7px; height: 7px; display: inline-block; border-radius: 50%;
+      background: var(--warning); box-shadow: 0 0 0 4px rgba(213, 139, 37, .13);
+    }
+    .status.ok i { background: var(--success); box-shadow: 0 0 0 4px rgba(29, 155, 115, .12); }
+    .status.err i { background: var(--danger); box-shadow: 0 0 0 4px rgba(223, 93, 104, .12); }
+    .status.ok { color: var(--success); }
+    .status.err { color: var(--danger); }
+    .theme-toggle {
+      display: flex; align-items: center; gap: 8px; border: 1px solid var(--line);
+      background: var(--surface); color: var(--text); border-radius: 12px;
+      padding: 7px 11px; font-size: 12px; font-weight: 700; white-space: nowrap; transition: .2s var(--ease);
+    }
+    .theme-toggle:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: var(--shadow); }
+    .theme-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+      box-shadow: 0 0 0 4px var(--soft-accent);
+    }
+
+    /* 布局与面板 */
+    .shell { max-width: 1680px; margin: auto; padding: 0 clamp(16px, 3vw, 40px); }
+    .layout { display: grid; grid-template-columns: minmax(350px, 38%) minmax(0, 1fr); gap: 16px; align-items: start; }
+    @media (max-width: 1120px) { .layout { grid-template-columns: 1fr; } }
+    .panel {
+      min-width: 0; background: var(--surface); border: 1px solid var(--line);
+      border-radius: var(--radius-lg); padding: 17px; box-shadow: var(--shadow);
+      transition: background .3s, border-color .3s, box-shadow .25s;
+      margin-bottom: 16px;
+    }
+    .panel-label {
+      display: flex; align-items: center; gap: 9px; color: var(--muted);
+      font-size: 11px; font-weight: 750; letter-spacing: .04em; text-transform: uppercase;
+      margin-bottom: 12px;
+    }
+    .panel-label .label-title { color: var(--text); font-size: 13px; font-weight: 800; letter-spacing: 0; text-transform: none; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px;
+      border-radius: 7px; font-size: 10px; font-weight: 750;
+      background: var(--soft-accent); color: var(--accent);
+    }
+    .badge.success { background: rgba(29, 155, 115, .12); color: var(--success); }
+    .badge.warning { background: rgba(213, 139, 37, .13); color: var(--warning); }
+    .badge.neutral { background: var(--surface-3); color: var(--muted); }
+
+    /* 按钮与表单 */
+    .btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      border: 1px solid transparent; border-radius: 11px; padding: 8px 13px;
+      font-size: 12px; line-height: 1.2; font-weight: 750;
+      transition: transform .18s var(--ease), box-shadow .18s, border-color .18s, background .18s, color .18s;
+    }
+    .btn:hover:not(:disabled) { transform: translateY(-2px); }
+    .btn:active:not(:disabled) { transform: translateY(0) scale(.97); }
+    .btn:disabled { opacity: .42; cursor: not-allowed; transform: none; box-shadow: none; }
+    .btn-primary { color: #fff; background: var(--accent); box-shadow: 0 6px 14px rgba(var(--accent-rgb), .22); }
+    .btn-primary:hover:not(:disabled) { box-shadow: 0 9px 22px rgba(var(--accent-rgb), .34); filter: brightness(1.05); }
+    .btn-secondary { color: var(--text); background: var(--surface-3); border-color: var(--line); }
+    .btn-secondary:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+    .btn-outline { color: var(--accent); background: transparent; border-color: var(--accent); }
+    .btn-outline:hover:not(:disabled) { background: var(--soft-accent); }
+    .btn-danger { color: #fff; background: var(--danger); box-shadow: 0 6px 15px rgba(223, 93, 104, .2); }
+    .btn-sm { padding: 6px 10px; border-radius: 9px; font-size: 11px; }
+    .input, .select {
+      color: var(--text); background: var(--surface-2);
+      border: 1px solid var(--line-strong); border-radius: 10px;
+      padding: 6px 10px; outline: none; transition: .2s; font-size: 12px;
+    }
+    .input { width: 96px; }
+    .input::-webkit-outer-spin-button, .input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    .input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+    .input:hover, .select:hover { border-color: color-mix(in srgb, var(--accent), var(--line-strong) 40%); }
+    .input:focus, .select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--soft-accent); background: var(--surface); }
+    .field { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; font-weight: 700; }
+    .segmented { display: inline-flex; gap: 3px; padding: 4px; background: var(--surface-3); border: 1px solid var(--line); border-radius: 11px; }
+    .segmented button {
+      border: 0; border-radius: 8px; padding: 6px 10px; background: transparent;
+      color: var(--muted); font-size: 11px; font-weight: 700; transition: .18s;
+    }
+    .segmented button.active { background: var(--surface); color: var(--accent); box-shadow: 0 2px 6px rgba(20, 30, 60, .08); }
+    .meta-pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+      border-radius: 999px; color: var(--muted); background: var(--surface-2);
+      border: 1px solid var(--line); font-size: 11px;
+    }
+    .meta-pill b { color: var(--text); font-weight: 700; }
+
+    /* 编辑器与输出 */
+    .editor {
+      height: 300px; min-height: 150px; max-height: 72vh;
+      resize: vertical; border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+      overflow: hidden; background: var(--surface-2);
+    }
+    #runEditor { height: 200px; opacity: .94; }
+    .editor .cm-editor { height: 100%; }
+    .editor .cm-editor .cm-scroller { overflow: auto; }
+    .msg { font-size: 12px; min-height: 18px; margin-top: 8px; color: var(--success); white-space: pre-wrap; font-weight: 600; }
+    .msg.err { color: var(--danger); }
+    .msg.warn { color: var(--warning); }
+    #console {
+      height: 96px; overflow: auto; background: var(--surface-2); border: 1px solid var(--line);
+      border-radius: var(--radius-sm); padding: 9px; font-family: var(--font-mono);
+      font-size: 11.5px; white-space: pre-wrap; color: var(--muted); margin-top: 10px;
+    }
+    .tips { color: var(--muted); font-size: 12px; line-height: 1.75; }
+    .tips code {
+      background: var(--surface-3); padding: 1px 5px; border-radius: 5px;
+      color: var(--accent); font-family: var(--font-mono); font-size: 11px;
+    }
+    .tips b { color: var(--text); }
+    /* 画面上方的紧凑教学说明 */
+    .teach-panel { padding: 10px 14px 8px; }
+    .teach-panel .tips { font-size: 11.5px; line-height: 1.6; }
+    .legend { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 10px; color: var(--muted); font-size: 11.5px; }
+    .legend b {
+      display: inline-block; width: 16px; height: 16px; line-height: 16px; text-align: center;
+      border-radius: 4px; margin-right: 4px; color: #0b1120; font-weight: 800;
+    }
+
+    /* 游戏区 */
+    .hud-panel { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 13px 16px; }
+    .clock { font-family: var(--font-mono); font-size: 13px; color: var(--accent); font-weight: 750; }
+    .spacer { flex: 1; }
+    .stage-wrap { position: relative; border-radius: var(--radius-lg); overflow: hidden; border: 1px solid var(--line); box-shadow: var(--shadow); }
+    #stage { line-height: 0; }
+    #stage canvas { display: block; width: 100%; height: auto; }
+    .overlay {
+      position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+      background: rgba(13, 18, 32, .62); backdrop-filter: blur(4px);
+    }
+    .overlay.show { display: flex; }
+    .overlay-box {
+      background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius-lg);
+      padding: 26px 36px; text-align: center; box-shadow: var(--shadow-hover);
+    }
+    .overlay-box h2 { margin: 0 0 10px; font-size: 24px; letter-spacing: -.02em; }
+    .overlay-box p { color: var(--muted); margin: 4px 0; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">R</div>
+      <div class="brand-name">机器士兵工厂<small>ROBOT WAR LAB</small></div>
+    </div>
+    <span class="sub">写代码从 5×5 传送带挑零件造兵，每 cycle 生效，战场实时反馈</span>
+    <div class="top-actions">
+      <span id="status" class="status"><i></i><span id="statusText">正在加载本地 Python 运行时…</span></span>
+      <button id="themeToggle" class="theme-toggle" title="切换浅色 / 深色主题">
+        <span class="theme-dot"></span><span id="themeText">浅色模式</span><span id="themeIcon">☼</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <div class="layout">
+      <div>
+        <section class="panel">
+          <div class="panel-label">
+            <span class="label-title">测试代码区</span>
+            <span class="badge">可编辑</span>
+            <span style="margin-left:auto;text-transform:none;letter-spacing:0;font-weight:600">Ctrl/⌘ + Enter 校验并更新</span>
+          </div>
+          <div id="testEditor" class="editor"></div>
+          <div class="btn-row" style="margin-top:10px">
+            <button id="validateBtn" class="btn btn-secondary btn-sm">校验</button>
+            <button id="updateBtn" class="btn btn-primary btn-sm">更新到运行区</button>
+            <button id="resetCodeBtn" class="btn btn-secondary btn-sm">恢复默认代码</button>
+          </div>
+          <div id="codeMsg" class="msg"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-label">
+            <span class="label-title">运行代码区</span>
+            <span class="badge warning">只读 · 热更新生效</span>
+            <span id="codeVersion" class="badge neutral" style="margin-left:auto">v0</span>
+          </div>
+          <div id="runEditor" class="editor"></div>
+          <div id="console"></div>
+        </section>
+      </div>
+
+      <div>
+        <section class="panel teach-panel">
+          <div class="tips">
+            <code>sheet</code> 是每 cycle 刷新的 <b>5×5 只读表格</b>（行 1~5、列 A~E）；<code>dataframe</code> 是 25 个格子的只读明细表（<b>序号 0~24</b> 按从左上到右下排列，含 类型/行/列/品质），用哪个都行；零件品质 <b>0~10</b>：品质越高 A/L/S 增幅越大、T 削弱越少（品质系数见底部）；提交坐标用 <code>collect.append((行, 列))</code>，按优先级提交，每 cycle 最多 <b>3 个</b>，每个士兵自带 <b>3 个槽</b>，装满即出厂；
+          </div>
+          <div class="legend" style="margin-top:7px">
+            <span><b style="background:#df5d68">A</b>攻击（攻击+10）</span>
+            <span><b style="background:#2389c3">L</b>暴击（暴击率+20%）</span>
+            <span><b style="background:#1d9b73">S</b>攻速（攻击频率-1 Tick）</span>
+            <span><b style="background:#94a3b8">N</b>普通（无效果）</span>
+            <span><b style="background:#a16207;color:#fff">T</b>废料（攻击-10，暴击率-20%，频率+1 Tick）</span>
+          </div>
+        </section>
+
+        <section class="panel hud-panel">
+          <span id="clock" class="clock">cycle 1 · tick 0</span>
+          <label class="field">种子 <input id="seedInput" class="input" type="number" value="2026" /></label>
+          <label class="field">难度
+            <select id="difficulty" class="select">
+              <option value="easy">轻松（敌方 5 cycle 出兵）</option>
+              <option value="normal" selected>标准（敌方 3 cycle 出兵）</option>
+              <option value="hard">困难（敌方 2 cycle 出兵 + 强化）</option>
+              <option value="extreme">极难（敌方 3 cycle 精锐出兵 + 高废料）</option>
+            </select>
+          </label>
+          <span class="spacer"></span>
+          <div class="btn-row">
+            <button id="startBtn" class="btn btn-primary btn-sm" disabled>开始战斗</button>
+            <button id="endBtn" class="btn btn-secondary btn-sm" disabled>结束战斗</button>
+            <button id="stepBtn" class="btn btn-secondary btn-sm" disabled>单步 cycle</button>
+            <div class="segmented"><button id="speedBtn" class="active">1×</button></div>
+            <button id="resetBtn" class="btn btn-danger btn-sm">重置战局</button>
+          </div>
+        </section>
+
+        <div class="stage-wrap">
+          <div id="stage"></div>
+          <div id="overlay" class="overlay">
+            <div class="overlay-box">
+              <h2 id="resultTitle">战斗结束</h2>
+              <p id="resultClock"></p>
+              <p id="resultStats"></p>
+              <button id="againBtn" class="btn btn-primary" style="margin-top:14px">再来一局</button>
+            </div>
+          </div>
+        </div>
+        <div id="ruleBar" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=20261224c"></script>
+</body>
+</html>
+
+
