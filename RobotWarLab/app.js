@@ -491,10 +491,12 @@ def on_cycle(sheet, dataframe, cycle, collect):
     const sheetT = document.getElementById('sheetTable');
     const dfT = document.getElementById('dfTable');
     if (!sheetT || !dfT) return;
-    let sh = '<tr><th></th>' + ['A', 'B', 'C', 'D', 'E'].map(c => '<th>' + c + '</th>').join('') + '</tr>';
+    let sh = '<colgroup><col style="width:12%">' + '<col style="width:17.6%">'.repeat(5) + '</colgroup>';
+    sh += '<tr><th></th>' + ['A', 'B', 'C', 'D', 'E'].map(c => '<th>' + c + '</th>').join('') + '</tr>';
     for (let r = 1; r <= 5; r++) sh += '<tr><th>' + r + '</th>' + '<td></td>'.repeat(5) + '</tr>';
     sheetT.innerHTML = sh;
-    let dh = '<tr><th>序号</th><th>类型</th><th>行</th><th>列</th><th>品质</th></tr>';
+    let dh = '<colgroup><col style="width:16%"><col style="width:24%"><col style="width:16%"><col style="width:16%"><col style="width:28%"></colgroup>';
+    dh += '<tr><th>序号</th><th>类型</th><th>行</th><th>列</th><th>品质</th></tr>';
     for (let i = 0; i < 25; i++) dh += '<tr><td>' + i + '</td><td></td><td></td><td></td><td></td></tr>';
     dfT.innerHTML = dh;
     liveInit = true;
@@ -505,8 +507,9 @@ def on_cycle(sheet, dataframe, cycle, collect):
     if (nowTs - liveLastTs < 200) return;
     liveLastTs = nowTs;
     ensureLiveTables();
-    const sheet = liveSheet || game.sheetMatrix();
-    const qual = liveQual || game.qualityMatrix();
+    // 数据源：cycle 开始快照；机器手抓走零件时在 beginCollectAnim 里同步清格
+    let sheet = liveSheet || game.sheetMatrix();
+    let qual = liveQual || game.qualityMatrix();
     const sCells = document.getElementById('sheetTable').querySelectorAll('td');
     for (let r = 0; r < 5; r++) {
       for (let c = 0; c < 5; c++) {
@@ -805,6 +808,11 @@ def on_cycle(sheet, dataframe, cycle, collect):
       // 机器手开始抓取时零件立即离开传送带（视觉上被抓住），落地时才出现在装配台
       if (animBelt && slot.r >= 1 && slot.r <= 5 && slot.c >= 1 && slot.c <= 5) {
         animBelt[slot.r - 1][slot.c - 1] = { code: '', q: 0 };
+      }
+      // 实时数据表与画面同步：机器手抓走零件的瞬间清空表格对应格（保持消失到下一 cycle 快照）
+      if (liveSheet && slot.r >= 1 && slot.r <= 5 && slot.c >= 1 && slot.c <= 5) {
+        liveSheet[slot.r - 1][slot.c - 1] = '';
+        liveQual[slot.r - 1][slot.c - 1] = 0;
       }
       const from = { x: BELT.x + (slot.c - 1) * BELT.cell + BELT.cell / 2, y: BELT.y + (slot.r - 1) * BELT.cell + BELT.cell / 2 };
       const targetSlot = Math.min(2, visualAsm.length);
