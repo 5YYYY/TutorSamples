@@ -574,7 +574,9 @@ def on_cycle(sheet, dataframe, cycle, collect):
       const shown = army.slice(0, MAX_VISIBLE_PER_SIDE);
       for (let i = 0; i < shown.length && idx < ui.soldiers.length; i++) {
         const s = shown[i];
-        const beyondSpawn = side === 'player' ? s.x < spawnX - 1 : s.x > spawnX + 1;
+        // 隐藏阈值=城堡外沿（而非出生点）：城门口作战/排队的士兵要可见，只藏城堡身后与画面外的
+        const beyondSpawn = side === 'player' ? s.x < game.CONFIG.playerCastleX - game.CONFIG.castleHalfW
+                                              : s.x > game.CONFIG.enemyCastleX + game.CONFIG.castleHalfW;
         if (beyondSpawn || s.x < -20 || s.x > 960) continue; // 排到出生点之后（画面外）的不显示
         const slot = ui.soldiers[idx++];
         slot.c.visible = true;
