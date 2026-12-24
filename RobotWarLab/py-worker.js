@@ -130,6 +130,56 @@ function init() {
   if (initPromise) return initPromise;
   initPromise = (async () => {
     try {
+      // 启动进度：拦截 fetch 追踪 pyodide 大资源下载字节，加权汇总为百分比上报主线程
+      const bootBuckets = {
+        wasm:   { loaded: 0, total: 0, fallback: 965e4, label: '运行时内核',            weight: 60 },
+        stdlib: { loaded: 0, total: 0, fallback: 262e4, label: '标准库',                weight: 15 },
+        lock:   { loaded: 0, total: 0, fallback: 124e3, label: '依赖清单',              weight: 2 },
+        whl:    { loaded: 0, total: 0, fallback: 9e6,   label: '数据包（pandas/numpy 等）', weight: 21 }
+      };
+      function bootProgress() {
+        let n = 2, detail = '';
+        for (const b of Object.values(bootBuckets)) {
+          const total = b.total || b.fallback;
+          const frac = Math.min(1, b.loaded / total);
+          n += frac * b.weight;
+          if (frac < 1 && !detail) detail = b.label;
+        }
+        self.postMessage({ type: 'boot_progress', percent: Math.min(96, Math.round(n)), detail: detail || '加载运行时…' });
+      }
+      function interceptFetch() {
+        const realFetch = self.fetch.bind(self);
+        const kindOf = (u) => {
+          const s = typeof u === 'string' ? u : (u instanceof URL ? u.href : (u && u.url) || '');
+          if (!s.includes('pyodide')) return null;
+          if (s.includes('pyodide.asm.wasm')) return 'wasm';
+          if (s.includes('python_stdlib.zip')) return 'stdlib';
+          if (s.includes('pyodide-lock.json')) return 'lock';
+          if (s.includes('.whl')) return 'whl';
+          return null;
+        };
+        self.fetch = async (input, init) => {
+          const kind = kindOf(input);
+          const res = await realFetch(input, init);
+          if (!kind || !res.ok || !res.body) return res;
+          const len = Number(res.headers.get('content-length') || 0);
+          if (len > 0) bootBuckets[kind].total = len;
+          const reader = res.body.getReader();
+          const chunks = [];
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+            bootBuckets[kind].loaded += value.byteLength;
+            bootProgress();
+          }
+          const headers = new Headers(res.headers);
+          headers.delete('content-encoding');
+          headers.delete('content-length');
+          return new Response(new Blob(chunks), { status: res.status, statusText: res.statusText, headers });
+        };
+      }
+      interceptFetch();
       const indexURL = new URL('./vendor/pyodide/', self.location.href).href;
       pyodide = await loadPyodide({ indexURL });
       pyodide.setStdout({ batched: (s) => self.postMessage({ type: 'stdout', text: s }) });

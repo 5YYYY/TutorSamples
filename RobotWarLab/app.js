@@ -155,8 +155,21 @@ def on_cycle(sheet, dataframe, cycle, collect):
       if (t) { t.textContent = '运行时加载失败：' + errText; t.style.color = '#f87171'; }
       return;
     }
+    const fill = document.getElementById('bootFill');
+    const pct = document.getElementById('bootPct');
+    if (fill) fill.style.width = '100%';
+    if (pct) pct.textContent = '100%';
     mask.classList.add('hide');
     setTimeout(() => mask.remove(), 600);
+  }
+  // 加载进度：worker 拦截 fetch 上报的字节进度
+  function updateBootProgress(percent, detail) {
+    const fill = document.getElementById('bootFill');
+    const pct = document.getElementById('bootPct');
+    const text = document.getElementById('bootText');
+    if (fill) fill.style.width = Math.max(2, percent) + '%';
+    if (pct) pct.textContent = percent + '%';
+    if (text && detail) text.textContent = detail;
   }
   function setCodeMsg(text, cls) {
     codeMsg.textContent = text || '';
@@ -179,11 +192,12 @@ def on_cycle(sheet, dataframe, cycle, collect):
     pending = new Map();
     cycleInFlight = false;
     ready = false;
-    worker = new Worker('./py-worker.js?v=20261224a', { type: 'module' });
+    worker = new Worker('./py-worker.js?v=20261224e', { type: 'module' });
     worker.onmessage = (e) => {
       const m = e.data || {};
       if (m.type === 'stdout') { log(m.text); return; }
       if (m.type === 'stderr') { log('[stderr] ' + m.text, 'err'); return; }
+      if (m.type === 'boot_progress') { updateBootProgress(m.percent, m.detail); return; }
       if (m.type === 'ready') {
         ready = true;
         hideBootMask();
@@ -999,3 +1013,4 @@ def on_cycle(sheet, dataframe, cycle, collect):
 
   init();
 })();
+
