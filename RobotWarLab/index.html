@@ -232,9 +232,9 @@
     .spacer { flex: 1; }
     .stage-wrap { position: relative; border-radius: var(--radius-lg); overflow: hidden; border: 1px solid var(--line); box-shadow: var(--shadow); }
     #stage { line-height: 0; }
-    #stage canvas { display: block; width: 100%; height: auto; }
+    #stage canvas { display: block; width: 100%; height: auto; touch-action: pan-y !important; }
     .overlay {
-      position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+      position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: none; align-items: center; justify-content: center;
       background: rgba(13, 18, 32, .62); backdrop-filter: blur(4px);
     }
     .overlay.show { display: flex; }
@@ -246,7 +246,7 @@
     .overlay-box p { color: var(--muted); margin: 4px 0; font-size: 13px; }
     /* 启动遮罩：Python 运行时加载期间盖住页面，就绪后淡出（与 WebPythonTutor 观感一致） */
     #bootMask {
-      position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column;
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 9999; display: flex; flex-direction: column;
       align-items: center; justify-content: center; gap: 18px;
       background: var(--bg, #f4f6fb); transition: opacity .5s ease;
     }
@@ -405,9 +405,12 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261224l"></script>
+  <script src="app.js?v=20261224m"></script>
 </body>
 </html>
+
+
+
 
 
 

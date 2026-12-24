@@ -971,6 +971,8 @@ def on_cycle(sheet, dataframe, cycle, collect):
     const app = new PIXI.Application();
     await app.init({ width: 940, height: 490, backgroundColor: pal.factory, antialias: true, resolution: Math.min(window.devicePixelRatio || 1, 2) });
     $('stage').appendChild(app.canvas);
+    // 移动端：Pixi EventSystem 会写 touch-action:none 禁掉画布上的页面滚动，改为允许纵向滑动
+    app.canvas.style.touchAction = 'pan-y';
     // 清晰度关键：让渲染缓冲区精确匹配显示区域的物理像素（CSS 宽 × DPR），
     // 消除非整数缩放导致的发虚；逻辑尺寸保持 940×490，节奏与布局不受影响
     const fitResolution = () => {
