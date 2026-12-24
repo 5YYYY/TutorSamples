@@ -146,6 +146,18 @@ def on_cycle(sheet, dataframe, cycle, collect):
     $('statusText').textContent = text;
     statusEl.className = 'status' + (cls ? ' ' + cls : '');
   }
+  // 启动遮罩：Python 运行时就绪后淡出；出错则停留在遮罩上显示原因
+  function hideBootMask(errText) {
+    const mask = document.getElementById('bootMask');
+    if (!mask || mask.classList.contains('hide')) return;
+    if (errText) {
+      const t = document.getElementById('bootText');
+      if (t) { t.textContent = '运行时加载失败：' + errText; t.style.color = '#f87171'; }
+      return;
+    }
+    mask.classList.add('hide');
+    setTimeout(() => mask.remove(), 600);
+  }
   function setCodeMsg(text, cls) {
     codeMsg.textContent = text || '';
     codeMsg.className = 'msg' + (cls ? ' ' + cls : '');
@@ -174,6 +186,7 @@ def on_cycle(sheet, dataframe, cycle, collect):
       if (m.type === 'stderr') { log('[stderr] ' + m.text, 'err'); return; }
       if (m.type === 'ready') {
         ready = true;
+        hideBootMask();
         setStatus(`本地 Python ${m.version} · pandas 就绪`, 'ok');
         log(`本地 Python ${m.version} + pandas 已就绪（零外网）`);
         if (game && mode !== 'over') {
@@ -190,6 +203,7 @@ def on_cycle(sheet, dataframe, cycle, collect):
         return;
       }
       if (m.type === 'init_error') {
+        hideBootMask(m.error);
         setStatus('Python 加载失败：' + m.error, 'err');
         log('Python 加载失败：' + m.error, 'err');
         return;

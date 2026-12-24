@@ -244,9 +244,29 @@
     }
     .overlay-box h2 { margin: 0 0 10px; font-size: 24px; letter-spacing: -.02em; }
     .overlay-box p { color: var(--muted); margin: 4px 0; font-size: 13px; }
+    /* 启动遮罩：Python 运行时加载期间盖住页面，就绪后淡出（与 WebPythonTutor 观感一致） */
+    #bootMask {
+      position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 18px;
+      background: var(--bg, #f4f6fb); transition: opacity .5s ease;
+    }
+    #bootMask.hide { opacity: 0; pointer-events: none; }
+    #bootMask .boot-title { font-size: 26px; font-weight: 700; letter-spacing: .04em; }
+    #bootMask .boot-sub { color: var(--muted); font-size: 13px; }
+    #bootMask .spinner {
+      width: 34px; height: 34px; border-radius: 50%;
+      border: 3px solid rgba(35, 137, 195, .18); border-top-color: var(--accent, #2389c3);
+      animation: bootSpin .9s linear infinite;
+    }
+    @keyframes bootSpin { to { transform: rotate(360deg); } }
   </style>
 </head>
 <body>
+  <div id="bootMask">
+    <div class="boot-title">🤖 机器士兵工厂</div>
+    <div class="spinner"></div>
+    <div class="boot-sub" id="bootText">首次加载，初始化中…（本地 Python 运行时 + pandas，零外网）</div>
+  </div>
   <header class="topbar">
     <div class="brand">
       <div class="brand-mark">R</div>
@@ -341,8 +361,9 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261224c"></script>
+  <script src="app.js?v=20261224d"></script>
 </body>
 </html>
+
 
 
