@@ -125,6 +125,7 @@ def on_cycle(sheet, dataframe, cycle, collect):
   let slotStarted = false;  // 当前坐标是否已经开始过抓取动画（防止重复启动）
   let armAnim = null;
   let animBelt = null;    // 本 cycle 抓取动画期间的传送带快照，零件被抓走时才清空对应格
+  let liveSheet = null, liveQual = null; // 本 cycle 开始时（学生代码调用前）的传送带快照，供实时数据表显示
   let visualAsm = [];     // 装配台动画期间的可见槽位，随机器手逐个落地填充
   let asmJustBuilt = null; // 本 cycle 动画期间刚出厂的士兵 id
   let pendingCycle = null;    // 已取回、等待机器手动画放完后应用的学生代码结果
@@ -504,8 +505,8 @@ def on_cycle(sheet, dataframe, cycle, collect):
     if (nowTs - liveLastTs < 200) return;
     liveLastTs = nowTs;
     ensureLiveTables();
-    const sheet = game.sheetMatrix();
-    const qual = game.qualityMatrix();
+    const sheet = liveSheet || game.sheetMatrix();
+    const qual = liveQual || game.qualityMatrix();
     const sCells = document.getElementById('sheetTable').querySelectorAll('td');
     for (let r = 0; r < 5; r++) {
       for (let c = 0; c < 5; c++) {
@@ -719,9 +720,11 @@ def on_cycle(sheet, dataframe, cycle, collect):
     cycleInFlight = true;
     awaitingCycle = true; // 本 cycle 战斗已结束，等待学生代码结果期间不推进 tick
     try {
+      liveSheet = game.sheetMatrix();
+      liveQual = game.qualityMatrix();
       const res = await request('run_cycle', {
-        matrix: game.sheetMatrix(),
-        qmatrix: game.qualityMatrix(),
+        matrix: liveSheet,
+        qmatrix: liveQual,
         cycle: game.state.cycle,
         maxCollect: game.CONFIG.maxCollect
       }, 5000);
@@ -898,6 +901,7 @@ def on_cycle(sheet, dataframe, cycle, collect):
     feedbackSlots = [null, null, null];
     animSlots = []; animIndex = 0; animTimer = 0; slotStarted = false; armAnim = null;
     animBelt = null; visualAsm = []; asmJustBuilt = null;
+    liveSheet = null; liveQual = null;
     tickAccum = 0; sparks = []; cycleInFlight = false; dfWarnShown = false;
     nextStepPause = false; awaitingCycle = false; pendingCycle = null;
     beltShift = { t: 1 };
@@ -1061,6 +1065,7 @@ def on_cycle(sheet, dataframe, cycle, collect):
 
   init();
 })();
+
 
 
 
