@@ -482,7 +482,52 @@ def on_cycle(sheet, dataframe, cycle, collect):
     ui.t.enemyHp.text = 'HP ' + game.state.castleHp.enemy;
   }
 
-  function render() {
+  const TYPE_COLORS = { A: '#df5d68', L: '#2389c3', S: '#1d9b73', N: '#94a3b8', T: '#a16207' };
+  let liveInit = false, liveLastTs = 0;
+  // 实时数据表：折叠组展开时每 200ms 同步一次 sheet 与 dataframe
+  function ensureLiveTables() {
+    if (liveInit) return;
+    const sheetT = document.getElementById('sheetTable');
+    const dfT = document.getElementById('dfTable');
+    if (!sheetT || !dfT) return;
+    let sh = '<tr><th></th>' + ['A', 'B', 'C', 'D', 'E'].map(c => '<th>' + c + '</th>').join('') + '</tr>';
+    for (let r = 1; r <= 5; r++) sh += '<tr><th>' + r + '</th>' + '<td></td>'.repeat(5) + '</tr>';
+    sheetT.innerHTML = sh;
+    let dh = '<tr><th>序号</th><th>类型</th><th>行</th><th>列</th><th>品质</th></tr>';
+    for (let i = 0; i < 25; i++) dh += '<tr><td>' + i + '</td><td></td><td></td><td></td><td></td></tr>';
+    dfT.innerHTML = dh;
+    liveInit = true;
+  }
+  function updateLiveTables(nowTs) {
+    const det = document.getElementById('liveTables');
+    if (!det || !det.open || !game) return;
+    if (nowTs - liveLastTs < 200) return;
+    liveLastTs = nowTs;
+    ensureLiveTables();
+    const sheet = game.sheetMatrix();
+    const qual = game.qualityMatrix();
+    const sCells = document.getElementById('sheetTable').querySelectorAll('td');
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 5; c++) {
+        const td = sCells[r * 5 + c];
+        const code = sheet[r][c];
+        if (!code) { td.textContent = ''; td.style.color = ''; continue; }
+        td.textContent = code + '·' + qual[r][c];
+        td.style.color = TYPE_COLORS[code] || '';
+      }
+    }
+    const rows = document.getElementById('dfTable').rows;
+    for (let i = 0; i < 25; i++) {
+      const r = Math.floor(i / 5), c = i % 5;
+      const cells = rows[i + 1].cells;
+      const code = sheet[r][c];
+      cells[1].textContent = code;
+      cells[1].style.color = code ? TYPE_COLORS[code] || '' : '';
+      cells[2].textContent = r + 1;
+      cells[3].textContent = c + 1;
+      cells[4].textContent = qual[r][c];
+    }
+  }  function render() {
     if (!ui || !game || disposed) return;
     // 传送带下移过渡推进（随逻辑倍速缩放，保持与战斗节奏一致）
     const nowTs = performance.now();
@@ -495,6 +540,7 @@ def on_cycle(sheet, dataframe, cycle, collect):
     if (easeDelta > 0) beltStripeOffset += easeDelta * BELT.cell;
     lastBeltEase = ease;
     const g = ui.dyn;
+    updateLiveTables(nowTs);
     const t = ui.t;
     g.clear();
     drawBeltBand();
@@ -1015,4 +1061,6 @@ def on_cycle(sheet, dataframe, cycle, collect):
 
   init();
 })();
+
+
 

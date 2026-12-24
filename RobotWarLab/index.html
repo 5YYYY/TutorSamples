@@ -266,6 +266,26 @@
       color: var(--muted); font-size: 13px;
     }
     #bootMask .boot-pct { font-family: Consolas, monospace; color: var(--accent, #2389c3); }
+      /* 实时数据表折叠组 */
+    .live-panel { margin-top: 12px; padding: 10px 16px; }
+    .live-panel summary {
+      cursor: pointer; font-weight: 700; font-size: 14px; color: var(--accent);
+      user-select: none; list-style: none; display: flex; align-items: center; gap: 8px;
+    }
+    .live-panel summary::-webkit-details-marker { display: none; }
+    .live-panel summary::before { content: '▸'; font-size: 13px; transition: transform .18s ease; }
+    .live-panel[open] summary::before { transform: rotate(90deg); }
+    .live-panel .live-hint { font-weight: 500; font-size: 12px; color: var(--muted); }
+    .live-panel[open] .live-hint { display: none; }
+    .live-body { display: flex; gap: 20px; flex-wrap: wrap; margin-top: 10px; }
+    .live-block { flex: 1 1 320px; min-width: 300px; }
+    .live-title { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .live-table { border-collapse: collapse; font-family: var(--font-mono); font-size: 12px; width: 100%; }
+    .live-table th, .live-table td {
+      border: 1px solid var(--line); padding: 3px 7px; text-align: center; white-space: nowrap;
+    }
+    .live-table th { background: rgba(115, 138, 165, .12); color: var(--muted); font-weight: 600; }
+    .live-table .cell-type { font-weight: 800; }
   </style>
 </head>
 <body>
@@ -323,7 +343,7 @@
       <div>
         <section class="panel teach-panel">
           <div class="tips">
-            <code>sheet</code> 是每 cycle 刷新的 <b>5×5 只读表格</b>（行 1~5、列 A~E）；<code>dataframe</code> 是 25 个格子的只读明细表（<b>序号 0~24</b> 按从左上到右下排列，含 类型/行/列/品质），用哪个都行；零件品质 <b>0~10</b>：品质越高 A/L/S 增幅越大、T 削弱越少（品质系数见底部）；提交坐标用 <code>collect.append((行, 列))</code>，按优先级提交，每 cycle 最多 <b>3 个</b>，每个士兵自带 <b>3 个槽</b>，装满即出厂；
+            <code>sheet</code> 是每 cycle 刷新的 <b>5×5 只读表格</b>；<code>dataframe</code> 是 25 个格子的只读明细表；零件品质 <b>0~10</b>，品质越高 A/L/S 增幅越大、T 削弱越少；提交坐标用 <code>collect.append((行, 列))</code>，按优先级提交，每 cycle 最多 <b>3 个</b>，每个士兵自带 <b>3 个槽</b>，装满即出厂；
           </div>
           <div class="legend" style="margin-top:7px">
             <span><b style="background:#df5d68">A</b>攻击（攻击+10）</span>
@@ -367,13 +387,30 @@
           </div>
         </div>
         <div id="ruleBar" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"></div>
+        <details id="liveTables" class="panel live-panel">
+          <summary>实时数据表（sheet / dataframe）<span class="live-hint">点击展开</span></summary>
+          <div class="live-body">
+            <div class="live-block">
+              <div class="live-title">sheet（5×5，格子显示 类型·品质，空格留白）</div>
+              <table id="sheetTable" class="live-table sheet-grid"></table>
+            </div>
+            <div class="live-block">
+              <div class="live-title">dataframe（25 格明细，从左上到右下）</div>
+              <table id="dfTable" class="live-table"></table>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   </div>
 
-  <script src="app.js?v=20261224g"></script>
+  <script src="app.js?v=20261224h"></script>
 </body>
 </html>
+
+
+
+
 
 
 
