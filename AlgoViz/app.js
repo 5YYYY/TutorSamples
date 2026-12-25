@@ -465,7 +465,8 @@
       const f = env.frames[k];
       if (!f) continue;
       if (f.ev === 'call' && f.fn === 'fib') {
-        const node = { k: f.locals && f.locals.k !== undefined ? f.locals.k : '?', depth: stack.length, order: nodes.length, parent: stack.length ? nodes.length - 1 : null, ret: null };
+        const parentOrder = stack.length ? stack[stack.length - 1].order : null;
+        const node = { k: f.locals && f.locals.k !== undefined ? f.locals.k : '?', depth: stack.length, order: nodes.length, parent: parentOrder, ret: null };
         nodes.push(node);
         stack.push(node);
         if (node.depth > maxDepth) maxDepth = node.depth;
@@ -475,6 +476,25 @@
     }
     const result = { nodes, stack, maxDepth };
     if (env) env.__fib = result;
+    return result;
+  }
+  /* fib 真树形布局：叶子占槽位，父节点居中于子树上方 */
+  function fibLayout(env) {
+    const { nodes, stack, maxDepth } = fibNodes(env);
+    const children = {};
+    for (const n of nodes) if (n.parent !== null && n.parent !== undefined) (children[n.parent] = children[n.parent] || []).push(n.order);
+    const slot = {};
+    let leaves = 0;
+    const place = (order) => {
+      const kids = children[order] || [];
+      if (!kids.length) { slot[order] = leaves++; return; }
+      let sum = 0;
+      for (const k of kids) { place(k); sum += slot[k]; }
+      slot[order] = sum / kids.length;
+    };
+    for (const n of nodes) if (n.parent === null || n.parent === undefined) place(n.order);
+    const result = { nodes, stack, maxDepth, slot, leaves };
+    if (env) env.__fibL = result;
     return result;
   }
   function rowOf(cells, y, startX, cw, ch, gap, colorFn, showIdx, p) {
@@ -1128,22 +1148,23 @@
         return [{ label: '已调用', value: calls }, { label: '当前栈深', value: depth }, { label: '当前帧', value: env.idx + 1 }];
       },
       surface(env) {
-        const { nodes, maxDepth } = fibNodes(env);
+        const { leaves, maxDepth } = fibLayout(env);
         return {
-          w: Math.max(900, 90 + nodes.length * 58 + 40),
+          w: Math.max(900, 90 + Math.max(leaves, 8) * 58 + 40),
           h: Math.max(460, 110 + maxDepth * 74 + 90)
         };
       },
       scene(env) {
         const p = themeColors();
-        const { nodes, stack } = env.__fib || fibNodes(env);
+        const { nodes, stack } = env.__fibL || fibLayout(env);
+        const slot = env.__fibL ? env.__fibL.slot : null;
         const prims = [];
         if (!nodes.length) {
           prims.push(Lb('wait', 450, 230, '等待调用 fib(n)…', { color: p.muted, size: 15 }));
-          prims.push(Lb('legend', 46, 452, '从左到右 = 调用发生的先后顺序；向下 = 递归更深一层；绿 = 已返回　青 = 计算中　橙圈 = 栈顶', { color: p.muted, size: 13, align: 'left' }));
+          prims.push(Lb('legend', 46, 452, '树形展开：父调用在上，两次递归向下分叉；绿 = 已返回　青 = 计算中　橙圈 = 栈顶', { color: p.muted, size: 13, align: 'left' }));
           return prims;
         }
-        const nodePos = (node) => ({ x: 60 + node.order * 58, y: 100 + node.depth * 74 });
+        const nodePos = (node) => ({ x: 60 + (slot ? slot[node.order] : node.order) * 58, y: 100 + node.depth * 74 });
         for (const node of nodes) {
           if (node.parent !== null && node.parent !== undefined) {
             const a = nodePos(nodes[node.parent]), b = nodePos(node);
@@ -1177,14 +1198,14 @@
           else if (last.line === window.ALGO_LINE_OF(currentItem.code, 'return 1')) note = 'k ≤ 2 → 到达出口，返回 1';
         }
         prims.push(Lb('note', 46, 24, note, { color: p.text, size: 17, weight: 600, align: 'left' }));
-        prims.push(Lb('legend', 46, 452, '从左到右 = 调用发生的先后顺序；向下 = 递归更深一层；绿 = 已返回　青 = 计算中　橙圈 = 栈顶', { color: p.muted, size: 13, align: 'left' }));
+        prims.push(Lb('legend', 46, 452, '树形展开：父调用在上，两次递归向下分叉；绿 = 已返回　青 = 计算中　橙圈 = 栈顶', { color: p.muted, size: 13, align: 'left' }));
         return prims;
       },
       focus(env) {
-        const { stack, nodes } = env.__fib || fibNodes(env);
+        const { stack, nodes, slot } = env.__fibL || fibLayout(env);
         if (!nodes.length) return null;
         const top = stack.length ? stack[stack.length - 1] : nodes[nodes.length - 1];
-        return { x: 60 + top.order * 58, y: 100 + top.depth * 74 };
+        return { x: 60 + slot[top.order] * 58, y: 100 + top.depth * 74 };
       }
     },
     /* 二叉树先序遍历 */
