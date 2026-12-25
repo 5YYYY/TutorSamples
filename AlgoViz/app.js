@@ -174,8 +174,13 @@
     } catch (e) { /* 行号越界等，忽略 */ }
   }
 
-  /* ============ Canvas 高清适配（支持虚拟大画布） ============ */
+  /* ============ Canvas 高清适配（全画布支持拖拽平移 + 滚轮缩放） ============ */
   let surfW = 900, surfH = 460;
+  let zoom = 1;           // 绝对缩放（1 = 画布逻辑像素 1:1）
+  let userZoomed = false; // 用户手动缩放过
+  function fitZoom() {
+    return Math.max(0.15, Math.min(2.5, $('vizCanvasWrap').clientWidth / surfW));
+  }
   function fitCanvas() {
     const cv = $('vizCanvas');
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -184,20 +189,68 @@
     canvasCtx = cv.getContext('2d');
     canvasCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
+  function applyZoomSize() {
+    const cv = $('vizCanvas');
+    cv.style.width = surfW * zoom + 'px';
+    cv.style.height = surfH * zoom + 'px';
+    const badge = $('zoomBadge');
+    if (badge) badge.textContent = Math.round((zoom / fitZoom()) * 100) + '%';
+  }
+  function resetZoom() {
+    userZoomed = false;
+    zoom = fitZoom();
+    applyZoomSize();
+  }
+  function setZoom(nz, cx, cy) {
+    const lo = Math.max(0.1, fitZoom() * 0.5), hi = fitZoom() * 4;
+    nz = Math.max(lo, Math.min(hi, nz));
+    if (Math.abs(nz - zoom) < 0.001) return;
+    const wrap = $('vizCanvasWrap');
+    const rect = wrap.getBoundingClientRect();
+    const mx = cx - rect.left, my = cy - rect.top;
+    const contentX = (wrap.scrollLeft + mx) / zoom;
+    const contentY = (wrap.scrollTop + my) / zoom;
+    zoom = nz;
+    userZoomed = true;
+    applyZoomSize();
+    wrap.scrollLeft = contentX * zoom - mx;
+    wrap.scrollTop = contentY * zoom - my;
+  }
+  function setupCanvasInteraction() {
+    const wrap = $('vizCanvasWrap'), cv = $('vizCanvas');
+    wrap.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      setZoom(zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12), e.clientX, e.clientY);
+    }, { passive: false });
+    let drag = null;
+    cv.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      drag = { x: e.clientX, y: e.clientY, sl: wrap.scrollLeft, st: wrap.scrollTop };
+      wrap.classList.add('dragging');
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!drag) return;
+      wrap.scrollLeft = drag.sl - (e.clientX - drag.x);
+      wrap.scrollTop = drag.st - (e.clientY - drag.y);
+    });
+    window.addEventListener('mouseup', () => {
+      if (!drag) return;
+      drag = null;
+      wrap.classList.remove('dragging');
+    });
+    cv.addEventListener('dblclick', () => {
+      resetZoom();
+      const wrap2 = $('vizCanvasWrap');
+      wrap2.scrollLeft = Math.max(0, (wrap2.scrollWidth - wrap2.clientWidth) / 2);
+      wrap2.scrollTop = Math.max(0, (wrap2.scrollHeight - wrap2.clientHeight) / 2);
+    });
+  }
   function applySurface(w, h) {
     if (w === surfW && h === surfH) return;
     surfW = w; surfH = h;
-    const cv = $('vizCanvas'), wrap = $('vizCanvasWrap');
-    if (w > 900 || h > 460) {
-      cv.style.width = w + 'px';
-      cv.style.height = h + 'px';
-      wrap.classList.add('virtual');
-      wrap.scrollLeft = 0; wrap.scrollTop = 0;
-    } else {
-      cv.style.width = '';
-      cv.style.height = '';
-      wrap.classList.remove('virtual');
-    }
+    if (!userZoomed) zoom = fitZoom();
+    applyZoomSize();
     fitCanvas();
   }
   function keepFocusVisible(x, y) {
@@ -1777,6 +1830,7 @@
     showAlert(null);
     frames = msg.frames || [];
     frameIdx = 0;
+    resetZoom();
     con.textContent = '';
     (msg.prints || []).forEach((line) => { con.textContent += line + '\n'; });
     con.innerHTML += '<span class="ok">返回值：' + escapeHtml(JSON.stringify(msg.result)) + '</span>';
@@ -1941,7 +1995,11 @@
   /* ============ 启动 ============ */
   applyTheme();
   fitCanvas();
-  window.addEventListener('resize', fitCanvas);
+  setupCanvasInteraction();
+  window.addEventListener('resize', () => {
+    fitCanvas();
+    if (!userZoomed) { zoom = fitZoom(); applyZoomSize(); }
+  });
   buildDrawer();
   selectItem('branch');
 })();

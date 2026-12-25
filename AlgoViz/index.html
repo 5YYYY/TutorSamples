@@ -152,10 +152,10 @@
     #codeEditorHost .cm-editor { height: 100%; }
     .cm-line.cur-step { background: var(--soft-accent-2); box-shadow: inset 3px 0 0 var(--accent); }
     #vizPanel { display: flex; flex-direction: column; min-width: 0; }
-    #vizCanvasWrap { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; background: var(--surface-2); border-radius: var(--radius-sm); border: 1px solid var(--line); overflow: hidden; }
-    #vizCanvasWrap.virtual { display: block; overflow: auto; }
-    #vizCanvasWrap.virtual #vizCanvas { max-width: none; margin: 0 auto; }
-    #vizCanvas { display: block; width: 100%; height: auto; }
+    #vizCanvasWrap { flex: 0 0 clamp(340px, 56vh, 640px); min-width: 0; display: flex; align-items: stretch; background: var(--surface-2); border-radius: var(--radius-sm); border: 1px solid var(--line); overflow: auto; cursor: grab; position: relative; }
+    #vizCanvasWrap.dragging { cursor: grabbing; user-select: none; }
+    #zoomBadge { position: absolute; top: 8px; right: 12px; z-index: 5; background: rgba(23, 30, 45, .55); color: #fff; font-size: 12px; padding: 3px 10px; border-radius: 10px; pointer-events: none; backdrop-filter: blur(4px); }
+    #vizCanvas { display: block; margin: auto; max-width: none; }
 
     .bottom-grid { display: grid; grid-template-columns: 7fr 5fr; gap: 12px; margin-top: 12px; }
     @media (max-width: 900px) { .bottom-grid { grid-template-columns: 1fr; } }
@@ -247,7 +247,7 @@
       </section>
       <section class="panel" id="vizPanel">
         <div class="panel-label"><span class="label-title">可视化画面</span></div>
-        <div id="vizCanvasWrap"><canvas id="vizCanvas" width="900" height="460"></canvas></div>
+        <div id="vizCanvasWrap"><canvas id="vizCanvas" width="900" height="460"></canvas><span id="zoomBadge" title="滚轮缩放 · 左键拖拽平移 · 双击复位">100%</span></div>
       </section>
     </div>
 
@@ -270,6 +270,6 @@
 
   <script src="vendor/code/code-editor.bundle.js"></script>
   <script src="algorithms.js?v=20261226a"></script>
-  <script src="app.js?v=20261226d"></script>
+  <script src="app.js?v=20261226f"></script>
 </body>
 </html>
