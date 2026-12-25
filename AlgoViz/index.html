@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AlgoViz · Python 算法可视化</title>
+  <style>
+    /* ===== 设计令牌：对齐课研 UI Lab v1.12 ===== */
+    :root {
+      --accent: #2389c3;
+      --accent-rgb: 35, 137, 195;
+      --accent-2: #21b6a8;
+      --success: #1d9b73;
+      --warning: #d58b25;
+      --danger: #df5d68;
+      --info: #4388d7;
+      --radius-xs: 7px; --radius-sm: 11px; --radius-md: 16px; --radius-lg: 22px; --radius-xl: 28px;
+      --ease: cubic-bezier(.2, .75, .25, 1);
+      --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", "Microsoft YaHei Mono", monospace;
+    }
+    html[data-theme="light"] {
+      --bg: #f4f6fb; --surface: #ffffff; --surface-2: #f7f8fc; --surface-3: #edf0f7;
+      --text: #20263a; --muted: #737d93; --subtle: #9aa3b5;
+      --line: #e6e9f1; --line-strong: #d7dce8;
+      --shadow: 0 10px 30px rgba(30, 43, 80, .055);
+      --shadow-hover: 0 18px 42px rgba(30, 43, 80, .11);
+      --soft-accent: rgba(var(--accent-rgb), .09);
+      --soft-accent-2: rgba(var(--accent-rgb), .15);
+    }
+    html[data-theme="dark"] {
+      --bg: #0d1220; --surface: #151c2d; --surface-2: #1a2337; --surface-3: #222d44;
+      --text: #edf1ff; --muted: #a0acc4; --subtle: #74819c;
+      --line: #29344b; --line-strong: #394660;
+      --shadow: 0 12px 32px rgba(0, 0, 0, .2);
+      --shadow-hover: 0 20px 44px rgba(0, 0, 0, .34);
+      --soft-accent: rgba(var(--accent-rgb), .15);
+      --soft-accent-2: rgba(var(--accent-rgb), .23);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: var(--font-sans); }
+    html.boot-lock, html.boot-lock body { overflow: hidden !important; overscroll-behavior: none; }
+    button { font-family: var(--font-sans); cursor: pointer; }
+    ::-webkit-scrollbar { width: 9px; height: 9px; }
+    ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+
+    /* ===== 启动遮罩（RobotWarLab 同款：进度条 + visualViewport 钉屏） ===== */
+    #bootMask {
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 9999; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 18px;
+      background: var(--bg); transition: opacity .5s ease;
+    }
+    #bootMask.hide { opacity: 0; pointer-events: none; }
+    #bootMask .boot-title { font-size: 26px; font-weight: 700; letter-spacing: .04em; }
+    #bootMask .boot-bar { width: min(360px, 80vw); height: 10px; border-radius: 999px; overflow: hidden; background: rgba(115, 138, 165, .28); }
+    #bootMask .boot-fill { height: 100%; width: 2%; border-radius: 999px; background: linear-gradient(90deg, #2389c3, #1d9b73); transition: width .2s ease-out; }
+    #bootMask .boot-row { width: min(360px, 80vw); display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 13px; }
+    #bootMask .boot-pct { font-family: var(--font-mono); color: var(--accent); }
+
+    /* ===== 顶栏 ===== */
+    .topbar {
+      position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px;
+      padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--line);
+      box-shadow: var(--shadow);
+    }
+    .topbar .brand { font-weight: 800; font-size: 17px; letter-spacing: .02em; }
+    .topbar .brand small { color: var(--muted); font-weight: 600; font-size: 11px; margin-left: 8px; }
+    .icon-btn {
+      width: 36px; height: 36px; border-radius: var(--radius-sm); border: 1px solid var(--line);
+      background: var(--surface-2); color: var(--text); font-size: 16px; display: inline-flex;
+      align-items: center; justify-content: center; transition: all .18s var(--ease);
+    }
+    .icon-btn:hover { background: var(--soft-accent); border-color: var(--accent); }
+    .spacer { flex: 1; }
+
+    /* ===== 左侧抽屉导航（v1.12 Drawer 模式） ===== */
+    .drawer-backdrop {
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 90; background: rgba(13, 18, 32, .45);
+      opacity: 0; pointer-events: none; transition: opacity .25s var(--ease);
+    }
+    .drawer-backdrop.show { opacity: 1; pointer-events: auto; }
+    .drawer {
+      position: fixed; top: 0; left: 0; bottom: 0; z-index: 95; width: min(300px, 82vw);
+      background: var(--surface); border-right: 1px solid var(--line); box-shadow: var(--shadow-hover);
+      transform: translateX(-104%); transition: transform .28s var(--ease);
+      display: flex; flex-direction: column; padding: 14px 0 10px;
+    }
+    .drawer.show { transform: translateX(0); }
+    .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 0 16px 10px; border-bottom: 1px solid var(--line); }
+    .drawer-head .t { font-weight: 800; font-size: 14px; }
+    .drawer-body { overflow-y: auto; padding: 10px 10px 16px; flex: 1; }
+    .nav-cat { margin-top: 10px; }
+    .nav-cat-title {
+      display: flex; align-items: center; gap: 8px; padding: 7px 10px; font-weight: 700; font-size: 13px;
+      color: var(--muted); user-select: none;
+    }
+    .nav-item {
+      display: block; width: 100%; text-align: left; padding: 8px 12px 8px 26px; border: none; border-radius: var(--radius-sm);
+      background: transparent; color: var(--text); font-size: 13.5px; transition: all .16s var(--ease);
+    }
+    .nav-item:hover { background: var(--soft-accent); }
+    .nav-item.active { background: var(--soft-accent-2); color: var(--accent); font-weight: 700; }
+    .nav-expand {
+      display: block; width: calc(100% - 16px); margin: 4px 8px 0 8px; padding: 6px 12px 6px 26px; text-align: left;
+      border: 1px dashed var(--line-strong); border-radius: var(--radius-xs); background: var(--surface-2);
+      color: var(--muted); font-size: 12px; transition: all .16s var(--ease);
+    }
+    .nav-expand:hover { color: var(--accent); border-color: var(--accent); }
+    .nav-expand .arrow { display: inline-block; transition: transform .2s var(--ease); margin-left: 6px; }
+    .nav-cat.expanded .nav-expand .arrow { transform: rotate(180deg); }
+    .nav-item.extra { display: none; }
+    .nav-cat.expanded .nav-item.extra { display: block; }
+    .nav-empty { padding: 8px 26px; color: var(--subtle); font-size: 12px; font-style: italic; }
+
+    /* ===== 主区 ===== */
+    .main { max-width: 1180px; margin: 0 auto; padding: 14px 16px 30px; }
+    .panel {
+      background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md);
+      padding: 12px 14px; box-shadow: var(--shadow);
+    }
+    .panel-label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+    .panel-label .label-title { font-weight: 700; color: var(--text); font-size: 13px; }
+    .badge {
+      display: inline-flex; align-items: center; font-size: 11px; font-weight: 700; padding: 2px 9px;
+      border-radius: 999px; background: var(--soft-accent); color: var(--accent);
+    }
+    .item-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+    .item-head h1 { font-size: 21px; margin: 0; letter-spacing: -.01em; }
+    .item-head .desc { color: var(--muted); font-size: 13px; }
+
+    .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px; border-radius: var(--radius-sm);
+      border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text);
+      padding: 7px 14px; font-size: 13px; font-weight: 600; transition: all .16s var(--ease);
+    }
+    .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent); color: #fff; filter: brightness(1.08); }
+    .segmented { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); overflow: hidden; }
+    .segmented button { border: none; background: var(--surface-2); color: var(--muted); padding: 6px 11px; font-size: 12px; font-weight: 700; }
+    .segmented button.active { background: var(--soft-accent-2); color: var(--accent); }
+
+    .split { display: grid; grid-template-columns: minmax(320px, 5fr) 7fr; gap: 12px; margin-top: 12px; align-items: stretch; }
+    @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+    #codePanel { min-height: 460px; display: flex; flex-direction: column; }
+    #codeEditorHost { flex: 1; min-height: 400px; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--code-border, var(--line)); }
+    #codeEditorHost .cm-editor { height: 100%; }
+    .cm-line.cur-step { background: var(--soft-accent-2); box-shadow: inset 3px 0 0 var(--accent); }
+    #vizPanel { display: flex; flex-direction: column; }
+    #vizCanvasWrap { flex: 1; display: flex; align-items: center; justify-content: center; background: var(--surface-2); border-radius: var(--radius-sm); border: 1px solid var(--line); overflow: hidden; }
+    #vizCanvas { display: block; width: 100%; height: auto; }
+
+    .bottom-grid { display: grid; grid-template-columns: 7fr 5fr; gap: 12px; margin-top: 12px; }
+    @media (max-width: 900px) { .bottom-grid { grid-template-columns: 1fr; } }
+    .field-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+    .field-row label { font-size: 13px; color: var(--muted); font-weight: 600; min-width: 110px; }
+    .field-row input {
+      flex: 1; min-width: 160px; padding: 7px 11px; border-radius: var(--radius-xs);
+      border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text);
+      font-size: 13px; font-family: var(--font-mono);
+    }
+    .field-row input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--soft-accent); }
+    .stat-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+    .stat-chip { background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 5px 13px; font-size: 12px; color: var(--muted); }
+    .stat-chip b { color: var(--accent); font-family: var(--font-mono); }
+    .console {
+      margin-top: 8px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm);
+      padding: 8px 10px; font-family: var(--font-mono); font-size: 12px; color: var(--muted);
+      min-height: 64px; max-height: 140px; overflow-y: auto; white-space: pre-wrap;
+    }
+    .console .err { color: var(--danger); }
+    .console .ok { color: var(--success); }
+    .alert {
+      display: flex; align-items: flex-start; gap: 10px; border-radius: var(--radius-sm); padding: 10px 13px;
+      font-size: 13px; margin-top: 10px; border: 1px solid rgba(223, 93, 104, .4); background: rgba(223, 93, 104, .08); color: var(--danger);
+    }
+    .alert.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <!-- 启动遮罩：Pyodide 加载进度（RobotWarLab 同款） -->
+  <div id="bootMask">
+    <div class="boot-title">🧭 AlgoViz · Python 算法可视化</div>
+    <div class="boot-bar"><div class="boot-fill" id="bootFill"></div></div>
+    <div class="boot-row">
+      <span id="bootText">准备运行时…</span>
+      <span class="boot-pct" id="bootPct">2%</span>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <button class="icon-btn" id="drawerBtn" title="打开导航目录">☰</button>
+    <div class="brand">🧭 AlgoViz <small>Python 基础与算法可视化</small></div>
+    <div class="spacer"></div>
+    <button class="icon-btn" id="themeBtn" title="切换浅色 / 深色主题">☼</button>
+  </header>
+
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <nav class="drawer" id="drawer">
+    <div class="drawer-head">
+      <span class="t">📚 知识点目录</span>
+      <button class="icon-btn" id="drawerClose" title="关闭">✕</button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+  </nav>
+
+  <main class="main">
+    <div class="item-head">
+      <h1 id="itemTitle">—</h1>
+      <span class="badge" id="itemCat">—</span>
+      <span class="desc" id="itemDesc"></span>
+    </div>
+
+    <div class="panel">
+      <div class="panel-label">
+        <span class="label-title">▶ 播放控制</span>
+        <span class="badge" id="stepBadge">帧 0 / 0</span>
+      </div>
+      <div class="controls">
+        <button class="btn" id="resetBtn" title="回到第一帧">⟲ 重置</button>
+        <button class="btn" id="prevBtn" title="上一帧（←）">◀ 上一步</button>
+        <button class="btn btn-primary" id="playBtn" title="自动播放（空格）">▶ 播放</button>
+        <button class="btn" id="nextBtn" title="下一帧（→）">单步 ▶</button>
+        <div class="segmented" id="speedSeg">
+          <button data-speed="0.5">0.5×</button>
+          <button data-speed="1" class="active">1×</button>
+          <button data-speed="2">2×</button>
+          <button data-speed="4">4×</button>
+        </div>
+        <div class="stat-chips" id="statChips"></div>
+      </div>
+    </div>
+
+    <div class="split">
+      <section class="panel" id="codePanel">
+        <div class="panel-label">
+          <span class="label-title">Python 代码（只读 · 当前行高亮）</span>
+        </div>
+        <div id="codeEditorHost"></div>
+      </section>
+      <section class="panel" id="vizPanel">
+        <div class="panel-label"><span class="label-title">可视化画面</span></div>
+        <div id="vizCanvasWrap"><canvas id="vizCanvas" width="900" height="460"></canvas></div>
+      </section>
+    </div>
+
+    <div class="bottom-grid">
+      <section class="panel">
+        <div class="panel-label">
+          <span class="label-title">例程输入（可修改）</span>
+          <span class="badge">仅改数据 · 代码逻辑不变</span>
+        </div>
+        <div id="inputFields"></div>
+        <button class="btn btn-primary" id="runBtn">应用输入并运行</button>
+        <div class="alert hidden" id="errAlert"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-label"><span class="label-title">运行输出</span></div>
+        <div class="console" id="console">（运行后显示 print 输出与返回值）</div>
+      </section>
+    </div>
+  </main>
+
+  <script src="vendor/code/code-editor.bundle.js"></script>
+  <script src="algorithms.js?v=20261225a"></script>
+  <script src="app.js?v=20261225a"></script>
+</body>
+</html>
