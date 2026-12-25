@@ -1,9 +1,10 @@
-/* AlgoViz 外壳：抽屉导航、Pyodide 加载遮罩、播放器（单步/播放/速度）、渲染器、例程输入 */
+/* AlgoViz 外壳：抽屉导航、Pyodide 加载遮罩、播放器（单步/播放/速度）、场景图元渲染器（渐入渐出/平滑移动）、主题切换 */
 (function () {
   'use strict';
 
   const $ = (id) => document.getElementById(id);
   const VER = '20261225a';
+  const ANIM_MS = 280;
 
   /* ============ 启动遮罩（RobotWarLab 同款：visualViewport 钉屏 + 锁滚动） ============ */
   document.documentElement.classList.add('boot-lock');
@@ -50,6 +51,8 @@
     document.documentElement.dataset.theme = theme;
     $('themeBtn').textContent = theme === 'light' ? '☼' : '☾';
     if (codeEditor) codeEditor.setTheme(theme);
+    if (currentItem && frames.length) renderFrame();
+    else if (currentItem) drawPlaceholder('正在运行 Python…');
   }
   $('themeBtn').addEventListener('click', () => { theme = theme === 'light' ? 'dark' : 'light'; applyTheme(); });
 
@@ -179,8 +182,7 @@
     canvasCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  /* ============ 渲染器 ============ */
-  // 取“≤ idx 的最近一个包含 key 的函数帧局部变量”；找不到时向后取首个含 key 的帧（展示初始数据）
+  /* ============ 取帧局部变量辅助 ============ */
   function nearestLocals(env, key) {
     for (let i = env.idx; i >= 0; i--) {
       const loc = env.frames[i] && env.frames[i].locals;
@@ -192,6 +194,19 @@
     }
     return null;
   }
+  function prevLocals(env, key) {
+    if (env.idx <= 0) return null;
+    return nearestLocals({ frames: env.frames, idx: env.idx - 1 }, key);
+  }
+  function backLocals(env, key) {
+    for (let i = env.idx; i >= 0; i--) {
+      const loc = env.frames[i] && env.frames[i].locals;
+      if (loc && key in loc) return loc;
+    }
+    return null;
+  }
+
+  /* ============ 配色 ============ */
   function roundRect(ctx, x, y, w, h, r) {
     ctx.beginPath();
     ctx.moveTo(x + r, y);
@@ -203,95 +218,246 @@
   }
   const C = {
     accent: '#2389c3', accent2: '#21b6a8', success: '#1d9b73', warning: '#d58b25',
-    danger: '#df5d68', text: '#20263a', muted: '#737d93', line: '#d7dce8',
-    soft: 'rgba(35, 137, 195, .12)'
+    danger: '#df5d68', text: '#20263a', muted: '#737d93', line: '#d7dce8'
   };
   function themeColors() {
     const dark = document.documentElement.dataset.theme === 'dark';
     return Object.assign({}, C, { text: dark ? '#edf1ff' : '#20263a', muted: dark ? '#a0acc4' : '#737d93', line: dark ? '#394660' : '#d7dce8' });
   }
+  function parseColor(c) {
+    if (!c || typeof c !== 'string') return null;
+    c = c.trim();
+    if (c[0] === '#') {
+      let h = c.slice(1);
+      if (h.length === 3) h = h.split('').map((x) => x + x).join('');
+      if (h.length !== 6) return null;
+      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), 1];
+    }
+    const m = c.match(/^rgba?\(([^)]+)\)$/);
+    if (!m) return null;
+    const parts = m[1].split(',').map((x) => parseFloat(x.trim()));
+    if (parts.length < 3) return null;
+    return [parts[0], parts[1], parts[2], parts.length > 3 ? parts[3] : 1];
+  }
+  function lerpColor(a, b, t) {
+    const ca = parseColor(a), cb = parseColor(b);
+    if (!ca || !cb) return null;
+    const r = Math.round(ca[0] + (cb[0] - ca[0]) * t);
+    const g = Math.round(ca[1] + (cb[1] - ca[1]) * t);
+    const bl = Math.round(ca[2] + (cb[2] - ca[2]) * t);
+    const al = ca[3] + (cb[3] - ca[3]) * t;
+    return 'rgba(' + r + ',' + g + ',' + bl + ',' + al.toFixed(3) + ')';
+  }
 
-  // 前一帧的局部变量（用于 diff 高亮）
-  function prevLocals(env, key) {
-    if (env.idx <= 0) return null;
-    return nearestLocals({ frames: env.frames, idx: env.idx - 1 }, key);
-  }
-  // 仅向后查找（不提前泄露尚未执行到的变量值）
-  function backLocals(env, key) {
-    for (let i = env.idx; i >= 0; i--) {
-      const loc = env.frames[i] && env.frames[i].locals;
-      if (loc && key in loc) return loc;
-    }
-    return null;
-  }
-  // 元素气泡（集合/元组复用）
-  function bubble(ctx, x, y, r, text, fill, textColor) {
-    ctx.fillStyle = fill;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = textColor || '#fff';
-    ctx.font = '700 18px Consolas, monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(String(text), x, y + 6);
-  }
-  // 在 [x1,x2] 区间均匀摆放气泡
-  function spread(ctx, elems, x1, x2, cy, fill) {
-    const n = elems.length;
-    for (let j = 0; j < n; j++) {
-      const x = x1 + (j + 0.5) * ((x2 - x1) / Math.max(n, 1));
-      const y = cy + (n > 2 ? (j % 2 ? 36 : -36) : 0);
-      bubble(ctx, x, y, 26, elems[j], fill);
-    }
-  }
-  // 通用行格：画一排值格子，colorFn(k) 返回 {fill, light}
-  function rowCells(ctx, cells, y, startX, cw, ch, gap, colorFn, showIdx, muted, text) {
-    ctx.textAlign = 'center';
-    for (let k = 0; k < cells.length; k++) {
-      const x = startX + k * (cw + gap);
-      const c = colorFn(k) || {};
-      ctx.fillStyle = c.fill || 'rgba(35, 137, 195, .16)';
-      roundRect(ctx, x, y, cw, ch, 10);
+  /* ============ 场景图元构造器 ============ */
+  const R = (key, x, y, w, h, fill, o) => Object.assign({ key, type: 'rect', x, y, w, h, fill, r: 10 }, o || {});
+  const Cir = (key, x, y, r, fill, text, o) => Object.assign({ key, type: 'circle', x, y, r, fill, text }, o || {});
+  const Lb = (key, x, y, text, o) => Object.assign({ key, type: 'label', x, y, text, size: 14, weight: 600, align: 'center', color: '#737d93' }, o || {});
+  const Ln = (key, x1, y1, x2, y2, o) => Object.assign({ key, type: 'line', x1, y1, x2, y2, color: '#d7dce8', width: 2 }, o || {});
+  const Ring = (key, x, y, r, o) => Object.assign({ key, type: 'ring', x, y, r, color: '#d58b25', width: 3 }, o || {});
+
+  /* ============ 场景绘制与动画管理 ============ */
+  let scenePrev = [], sceneCur = [];
+  let animStart = 0;
+  let rafId = null;
+
+  function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
+
+  function drawPrim(ctx, pr, alpha, ox, oy) {
+    if (alpha <= 0.01) return;
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    if (pr.type === 'rect') {
+      ctx.fillStyle = pr.fill;
+      roundRect(ctx, pr.x + ox, pr.y + oy, pr.w, pr.h, pr.r || 10);
       ctx.fill();
-      ctx.fillStyle = c.light ? '#fff' : text;
-      ctx.font = '700 22px Consolas, monospace';
-      ctx.fillText(String(cells[k]), x + cw / 2, y + ch / 2 + 8);
-      if (showIdx) {
-        ctx.fillStyle = muted;
+      if (pr.stroke) {
+        ctx.strokeStyle = pr.stroke;
+        ctx.lineWidth = pr.lw || 2;
+        if (pr.dashed) ctx.setLineDash([6, 5]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (pr.sub !== undefined) {
+        ctx.fillStyle = pr.subColor || 'rgba(255,255,255,.85)';
+        ctx.font = '600 ' + (pr.subSize || 14) + 'px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(pr.sub, pr.x + ox + pr.w / 2, pr.y + oy + (pr.subY || pr.h / 2 - 8));
+      }
+      if (pr.text !== undefined) {
+        ctx.fillStyle = pr.textColor || (pr.light ? '#fff' : '#20263a');
+        ctx.font = pr.font || '700 22px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(pr.text), pr.x + ox + pr.w / 2, pr.y + oy + (pr.textY || pr.h / 2 + 8));
+      }
+      if (pr.idx !== undefined) {
+        ctx.fillStyle = pr.idxColor || 'rgba(115,125,147,.9)';
         ctx.font = '12px sans-serif';
-        ctx.fillText('[' + k + ']', x + cw / 2, y + ch + 16);
+        ctx.textAlign = 'center';
+        ctx.fillText('[' + pr.idx + ']', pr.x + ox + pr.w / 2, pr.y + oy + pr.h + 16);
+      }
+    } else if (pr.type === 'circle') {
+      ctx.fillStyle = pr.fill;
+      ctx.beginPath();
+      ctx.arc(pr.x + ox, pr.y + oy, pr.r, 0, Math.PI * 2);
+      ctx.fill();
+      if (pr.stroke) {
+        ctx.strokeStyle = pr.stroke;
+        ctx.lineWidth = pr.lw || 2;
+        if (pr.dashed) ctx.setLineDash([6, 5]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (pr.text !== undefined) {
+        ctx.fillStyle = pr.textColor || '#fff';
+        ctx.font = pr.font || '700 18px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(pr.text), pr.x + ox, pr.y + oy + 6);
+      }
+    } else if (pr.type === 'ring') {
+      ctx.strokeStyle = pr.color;
+      ctx.lineWidth = pr.width || 3;
+      if (pr.dashed) ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.arc(pr.x + ox, pr.y + oy, pr.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (pr.type === 'line') {
+      ctx.strokeStyle = pr.color;
+      ctx.lineWidth = pr.width || 2;
+      if (pr.dashed) ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(pr.x1 + ox, pr.y1 + oy);
+      ctx.lineTo(pr.x2 + ox, pr.y2 + oy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (pr.type === 'label') {
+      ctx.fillStyle = pr.color;
+      ctx.font = pr.weight + ' ' + pr.size + 'px ' + (pr.mono ? 'Consolas, monospace' : 'sans-serif');
+      ctx.textAlign = pr.align;
+      ctx.fillText(String(pr.text), pr.x + ox, pr.y + oy);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function blendPrim(prev, cur, e) {
+    const out = Object.assign({}, cur);
+    out.x = prev.x + (cur.x - prev.x) * e;
+    out.y = prev.y + (cur.y - prev.y) * e;
+    if (prev.type === 'rect' && cur.type === 'rect') {
+      out.w = prev.w + (cur.w - prev.w) * e;
+      out.h = prev.h + (cur.h - prev.h) * e;
+    }
+    if (prev.type === 'line' && cur.type === 'line') {
+      out.x1 = prev.x1 + (cur.x1 - prev.x1) * e;
+      out.y1 = prev.y1 + (cur.y1 - prev.y1) * e;
+      out.x2 = prev.x2 + (cur.x2 - prev.x2) * e;
+      out.y2 = prev.y2 + (cur.y2 - prev.y2) * e;
+    }
+    const fc = lerpColor(prev.fill, cur.fill, e);
+    if (fc) out.fill = fc;
+    const sc = lerpColor(prev.stroke, cur.stroke, e);
+    if (sc) out.stroke = sc;
+    return out;
+  }
+
+  function paintScene(t) {
+    if (!canvasCtx) return;
+    const ctx = canvasCtx;
+    const e = easeOut(t);
+    ctx.clearRect(0, 0, 900, 460);
+    const prevMap = new Map(scenePrev.map((p) => [p.key, p]));
+    const curKeys = new Set(sceneCur.map((p) => p.key));
+    for (const cur of sceneCur) {
+      const prev = prevMap.get(cur.key);
+      if (prev && prev.type === cur.type) {
+        drawPrim(ctx, blendPrim(prev, cur, e), 1, 0, 0);
+      } else {
+        drawPrim(ctx, cur, e, 0, (1 - e) * 12);
+      }
+    }
+    for (const prev of scenePrev) {
+      if (!curKeys.has(prev.key)) {
+        drawPrim(ctx, prev, 1 - e, 0, -e * 10);
       }
     }
   }
 
+  function paintTick() {
+    const t = Math.min(1, (performance.now() - animStart) / ANIM_MS);
+    paintScene(t);
+    if (t < 1) rafId = requestAnimationFrame(paintTick);
+    else rafId = null;
+  }
+  function startAnim() {
+    animStart = performance.now();
+    if (rafId === null) rafId = requestAnimationFrame(paintTick);
+  }
+
+  function drawPlaceholder(text) {
+    if (!canvasCtx) return;
+    const p = themeColors();
+    scenePrev = []; sceneCur = [];
+    canvasCtx.clearRect(0, 0, 900, 460);
+    canvasCtx.fillStyle = p.muted;
+    canvasCtx.font = '15px sans-serif';
+    canvasCtx.textAlign = 'center';
+    canvasCtx.fillText(text, 450, 230);
+  }
+
+  /* ============ 渲染器（scene 返回图元数组） ============ */
+  function countLine(env, needle) {
+    const line = window.ALGO_LINE_OF(currentItem.code, needle);
+    let n = 0;
+    for (let k = 0; k <= env.idx; k++) {
+      if (env.frames[k] && env.frames[k].line === line) n++;
+    }
+    return n;
+  }
+  function atLine(env, needle) {
+    return env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, needle);
+  }
+  function rowOf(cells, y, startX, cw, ch, gap, colorFn, showIdx, p) {
+    const out = [];
+    for (let k = 0; k < cells.length; k++) {
+      const x = startX + k * (cw + gap);
+      const c = colorFn(k) || {};
+      out.push(R('cell' + k, x, y, cw, ch, c.fill || 'rgba(35, 137, 195, .16)', {
+        text: cells[k], light: c.light, idx: showIdx ? k : undefined, idxColor: p.muted
+      }));
+    }
+    return out;
+  }
+  function legend(p, items, x, y) {
+    return items.map(([color, t], i) => [
+      Lb('lgc' + t, x + i * 84, y, '■', Object.assign({ color, size: 13 }, {})),
+      Lb('lgt' + t, x + i * 84 + 16, y, t, { color: p.muted, size: 12, weight: 400, align: 'left' })
+    ]).flat();
+  }
+
   const RENDERERS = {
-    /* 冒泡排序等：柱状图（高亮比较对、已排序区） */
+    /* 冒泡排序：柱状图，交换平滑滑动 */
     bars: {
       stats(item, env) {
-        const ifLine = window.ALGO_LINE_OF(item.code, 'if arr[j]');
-        const swapLine = window.ALGO_LINE_OF(item.code, 'arr[j], arr[j + 1] =');
-        let compares = 0, swaps = 0;
-        for (let i = 0; i <= env.idx; i++) {
-          const line = env.frames[i] && env.frames[i].line;
-          if (line === ifLine) compares++;
-          if (line === swapLine) swaps++;
-        }
-        return [{ label: '比较', value: compares }, { label: '交换', value: swaps }, { label: '当前帧', value: env.idx + 1 }];
+        return [
+          { label: '比较', value: countLine(env, 'if arr[j]') },
+          { label: '交换', value: countLine(env, 'arr[j], arr[j + 1] =') },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
         const loc = nearestLocals(env, 'arr') || {};
         const arr = loc.arr || [];
-        const n = arr.length;
-        const iLoc = nearestLocals(env, 'i');
-        const i = iLoc ? (typeof iLoc.i === 'number' ? iLoc.i : -1) : -1;
+        const i = 'i' in loc ? loc.i : -1;
         const jLoc = nearestLocals(env, 'j');
         const j = jLoc ? jLoc.j : -1;
-        const W = 900, H = 460, padX = 60, baseY = H - 70, topPad = 90;
+        const n = arr.length;
+        const padX = 60, baseY = 390, topPad = 90;
         const maxV = Math.max(1, ...arr, 1);
-        const bw = n ? Math.min(90, (W - padX * 2) / n - 10) : 0;
-        const gap = n ? (W - padX * 2 - bw * n) / Math.max(1, n - 1) : 0;
-        const startX = n ? (W - (bw * n + gap * (n - 1))) / 2 : W / 2;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
+        const bw = n ? Math.min(90, (900 - padX * 2) / n - 10) : 0;
+        const gap = n ? (900 - padX * 2 - bw * n) / Math.max(1, n - 1) : 0;
+        const startX = n ? (900 - (bw * n + gap * (n - 1))) / 2 : 450;
+        const prims = [];
         for (let k = 0; k < n; k++) {
           const h = Math.max(8, (arr[k] / maxV) * (baseY - topPad));
           const x = startX + k * (bw + gap);
@@ -300,98 +466,55 @@
           let fill = p.accent;
           if (isSorted) fill = p.success;
           if (isPair) fill = p.warning;
-          ctx.fillStyle = fill;
-          roundRect(ctx, x, baseY - h, bw, h, 6);
-          ctx.fill();
-          ctx.fillStyle = p.text;
-          ctx.font = '600 16px Consolas, monospace';
-          ctx.fillText(String(arr[k]), x + bw / 2, baseY - h - 8);
-          ctx.fillStyle = p.muted;
-          ctx.font = '12px sans-serif';
-          ctx.fillText(String(k), x + bw / 2, baseY + 20);
+          prims.push(R('bar' + k, x, baseY - h, bw, h, fill, { r: 6, text: arr[k], textY: -10, textColor: p.text, font: '600 16px Consolas, monospace' }));
+          prims.push(Lb('bidx' + k, x + bw / 2, baseY + 20, k, { color: p.muted, size: 12, weight: 400 }));
         }
-        // 底部说明
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.textAlign = 'left';
-        const msg = j >= 0
-          ? '正在比较 ' + (jLoc && 'arr[' + j + '] 与 arr[' + (j + 1) + ']')
-          : '运行中…';
-        ctx.fillText(msg, padX, H - 24);
-        // 图例
-        const legend = [['#2389c3', '未排序'], ['#d58b25', '比较中'], ['#1d9b73', '已就位']];
-        let lx = W - padX - 220;
-        legend.forEach(([c, t]) => {
-          ctx.fillStyle = c;
-          roundRect(ctx, lx, H - 34, 14, 14, 4); ctx.fill();
-          ctx.fillStyle = p.muted; ctx.font = '12px sans-serif';
-          ctx.fillText(t, lx + 20, H - 22);
-          lx += 78;
-        });
-        ctx.textAlign = 'center';
+        prims.push(Lb('note', padX, 436, j >= 0 ? '正在比较 arr[' + j + '] 与 arr[' + (j + 1) + ']' : '运行中…', { color: p.muted, size: 13, align: 'left' }));
+        legend(p, [[p.accent, '未排序'], [p.warning, '比较中'], [p.success, '已就位']], 640, 436).forEach((x) => prims.push(x));
+        return prims;
       }
     },
-    /* 分支选择：条件梯 + 走过的路 */
+    /* 分支选择：条件梯 */
     branch: {
       stats(item, env) {
-        const loc = nearestLocals(env, 'grade');
+        const loc = backLocals(env, 'grade');
         return [{ label: '结果', value: loc && loc.grade !== undefined ? loc.grade : '—' }, { label: '当前帧', value: env.idx + 1 }];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
-        const loc = nearestLocals(env, 'grade');
-        const scoreLoc = nearestLocals(env, 'score');
-        const score = scoreLoc ? scoreLoc.score : null;
-        const grade = loc ? loc.grade : null;
+        const grade = (backLocals(env, 'grade') || {}).grade || null;
+        const score = (backLocals(env, 'score') || {}).score;
         const conds = ['score >= 90', 'score >= 80', 'score >= 60', 'else'];
         const grades = ['优秀', '良好', '及格', '不及格'];
-        const boxW = 300, boxH = 52, startX = (W - boxW) / 2, startY = 120, gapY = 72;
-        // 分数输入节点
-        ctx.fillStyle = p.accent;
-        roundRect(ctx, (W - 220) / 2, 36, 220, 50, 12); ctx.fill();
-        ctx.fillStyle = '#fff';
-        ctx.font = '700 20px sans-serif';
-        ctx.fillText('score = ' + (score === null ? '…' : score), W / 2, 68);
-        // 条件梯
-        let activeIdx = grade === null ? -1 : grades.indexOf(grade);
+        const boxW = 300, boxH = 52, startX = (900 - boxW) / 2, startY = 120, gapY = 72;
+        const prims = [];
+        prims.push(R('scorechip', 340, 36, 220, 50, p.accent, { r: 12, text: 'score = ' + (score === null || score === undefined ? '…' : score), font: '700 20px sans-serif' }));
+        const activeIdx = grade === null ? -1 : grades.indexOf(grade);
         for (let k = 0; k < conds.length; k++) {
           const y = startY + k * gapY;
           const active = k === activeIdx;
           const passed = activeIdx >= 0 && k < activeIdx;
-          ctx.fillStyle = active ? p.success : (passed ? 'rgba(115, 138, 165, .18)' : 'rgba(35, 137, 195, .10)');
-          roundRect(ctx, startX, y, boxW, boxH, 12); ctx.fill();
-          if (active) { ctx.strokeStyle = p.success; ctx.lineWidth = 2.5; ctx.stroke(); }
-          ctx.fillStyle = active ? '#fff' : (passed ? p.muted : p.text);
-          ctx.font = (active ? '700 ' : '600 ') + '17px sans-serif';
-          ctx.fillText(conds[k] + ' → ' + grades[k], W / 2, y + 32);
+          let fill = 'rgba(35, 137, 195, .10)';
+          if (passed) fill = 'rgba(115, 138, 165, .18)';
+          if (active) fill = p.success;
+          prims.push(R('cond' + k, startX, y, boxW, boxH, fill, {
+            r: 12, stroke: active ? p.success : undefined, lw: 2.5,
+            text: conds[k] + ' → ' + grades[k],
+            textColor: active ? '#fff' : (passed ? p.muted : p.text),
+            font: (active ? '700 ' : '600 ') + '17px sans-serif', textY: 32
+          }));
           if (k < conds.length - 1) {
-            ctx.strokeStyle = activeIdx >= 0 && k < activeIdx ? p.success : p.line;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(W / 2, y + boxH);
-            ctx.lineTo(W / 2, y + gapY);
-            ctx.stroke();
+            prims.push(Ln('condline' + k, 450, y + boxH, 450, y + gapY, { color: activeIdx >= 0 && k < activeIdx ? p.success : p.line, width: 2 }));
           }
         }
-        // 结果徽章
         if (grade) {
-          ctx.fillStyle = p.success;
-          roundRect(ctx, (W - 200) / 2, startY + 4 * gapY - 6, 200, 46, 23); ctx.fill();
-          ctx.fillStyle = '#fff';
-          ctx.font = '700 18px sans-serif';
-          ctx.fillText('评定结果：' + grade, W / 2, startY + 4 * gapY + 24);
+          prims.push(R('result', 350, startY + 4 * gapY - 6, 200, 46, p.success, { r: 23, text: '评定结果：' + grade, font: '700 18px sans-serif', textY: 30 }));
         }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('条件自上而下依次判断，命中即走，其余分支跳过', 40, H - 24);
-        ctx.textAlign = 'center';
+        prims.push(Lb('hint', 40, 436, '条件自上而下依次判断，命中即走，其余分支跳过', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
       }
     },
-    /* 循环累加：1..n 方块逐个点亮，total 同步增长 */
+    /* 循环累加 */
     accum: {
       stats(item, env) {
         const tLoc = nearestLocals(env, 'total');
@@ -402,11 +525,8 @@
           { label: '当前帧', value: env.idx + 1 }
         ];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
         const tLoc = nearestLocals(env, 'total');
         const iLoc = nearestLocals(env, 'i');
         const total = tLoc ? tLoc.total : 0;
@@ -417,92 +537,67 @@
           if (loc && typeof loc.i === 'number' && loc.i > maxI) maxI = loc.i;
         }
         const n = Math.max(maxI, 1);
-        const size = Math.min(64, (W - 160) / n - 10);
-        const startX = (W - (size * n + 10 * (n - 1))) / 2;
-        const y = 210;
+        const size = Math.min(64, (900 - 160) / n - 10);
+        const startX = (900 - (size * n + 10 * (n - 1))) / 2;
+        const prims = [];
+        prims.push(Lb('total', 450, 120, 'total = ' + total, { color: p.text, size: 44, weight: 700, mono: true }));
         for (let k = 1; k <= n; k++) {
           const x = startX + (k - 1) * (size + 10);
-          ctx.fillStyle = k < i ? p.accent : (k === i ? p.warning : 'rgba(35, 137, 195, .14)');
-          roundRect(ctx, x, y, size, size, 8);
-          ctx.fill();
-          ctx.fillStyle = k === i ? '#fff' : p.muted;
-          ctx.font = '600 15px sans-serif';
-          ctx.fillText(String(k), x + size / 2, y + size / 2 + 5);
+          const fill = k < i ? p.accent : (k === i ? p.warning : 'rgba(35, 137, 195, .14)');
+          const light = k <= i;
+          prims.push(R('blk' + k, x, 210, size, size, fill, { r: 8, text: k, textColor: light ? '#fff' : p.muted, font: '600 15px sans-serif', textY: size / 2 + 5 }));
         }
-        ctx.fillStyle = p.text;
-        ctx.font = '700 44px Consolas, monospace';
-        ctx.fillText('total = ' + total, W / 2, 120);
-        ctx.fillStyle = p.muted;
-        ctx.font = '14px sans-serif';
-        ctx.fillText(i > 0 ? '第 ' + i + ' 步：total = total + ' + i : '等待循环开始…', W / 2, H - 40);
+        prims.push(Lb('step', 450, 420, i > 0 ? '第 ' + i + ' 步：total = total + ' + i : '等待循环开始…', { color: p.muted, size: 14 }));
+        return prims;
       }
     },
-    /* 列表操作：格子视图，append/pop/insert 通过前后帧 diff 高亮 */
+    /* 列表操作：append/pop/insert 平滑移动 */
     listCells: {
       stats(item, env) {
         const cur = (nearestLocals(env, 'box') || {}).box || [];
         return [{ label: '长度', value: cur.length }, { label: '当前帧', value: env.idx + 1 }];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
         const cur = (nearestLocals(env, 'box') || {}).box || null;
         const prev = (prevLocals(env, 'box') || {}).box || null;
         if (!cur) {
-          ctx.fillStyle = p.muted; ctx.font = '15px sans-serif';
-          ctx.fillText('等待创建列表…', W / 2, 230);
-          return;
+          return [Lb('wait', 450, 230, '等待创建列表…', { color: p.muted, size: 15 })];
         }
         const n = cur.length;
         const cw = 90, ch = 64, gap = 12;
         const totalW = Math.max(n, 1) * (cw + gap) - gap;
-        const startX = Math.max(60, (W - totalW) / 2);
+        const startX = Math.max(60, (900 - totalW) / 2);
         const y = 210;
+        const prims = [];
         let note = 'box = [' + cur.join(', ') + ']';
         if (prev && cur.length > prev.length) note = 'append 追加 → 新元素进入末尾';
         else if (prev && cur.length < prev.length) note = 'pop 弹出 → 末尾元素 ' + prev[prev.length - 1] + ' 被取出';
         else if (prev && prev.length === cur.length) {
           if (cur.some((v, k) => v !== prev[k])) note = '元素发生了移动或修改';
         } else if (!prev && n > 0) note = '初始列表：box = [' + cur.join(', ') + ']';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 19px sans-serif';
-        ctx.fillText(note, W / 2, 120);
+        prims.push(Lb('note', 450, 120, note, { color: p.text, size: 19, weight: 600 }));
         for (let k = 0; k < n; k++) {
           const x = startX + k * (cw + gap);
           const isNew = prev && cur.length > prev.length && k >= prev.length;
           const changed = prev && prev.length === cur.length && cur[k] !== prev[k];
-          ctx.fillStyle = isNew ? p.success : (changed ? p.warning : 'rgba(35, 137, 195, .16)');
-          roundRect(ctx, x, y, cw, ch, 10);
-          ctx.fill();
-          ctx.fillStyle = (isNew || changed) ? '#fff' : p.text;
-          ctx.font = '700 22px Consolas, monospace';
-          ctx.fillText(String(cur[k]), x + cw / 2, y + ch / 2 + 8);
-          ctx.fillStyle = p.muted;
-          ctx.font = '12px sans-serif';
-          ctx.fillText('[' + k + ']', x + cw / 2, y + ch + 18);
+          prims.push(R('cell' + k, x, y, cw, ch, isNew ? p.success : (changed ? p.warning : 'rgba(35, 137, 195, .16)'), {
+            text: cur[k], idx: k, idxColor: p.muted, light: isNew || changed
+          }));
         }
         if (prev && cur.length < prev.length) {
           const gx = startX + n * (cw + gap);
-          ctx.setLineDash([6, 5]);
-          ctx.strokeStyle = p.danger;
-          ctx.lineWidth = 2;
-          roundRect(ctx, gx, y, cw, ch, 10);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = p.danger;
-          ctx.font = '700 22px Consolas, monospace';
-          ctx.fillText(String(prev[prev.length - 1]), gx + cw / 2, y + ch / 2 + 8);
+          prims.push(R('ghost', gx, y, cw, ch, 'rgba(223, 93, 104, .12)', {
+            stroke: p.danger, dashed: true, text: prev[prev.length - 1], textColor: p.danger
+          }));
         }
         if (n === 0) {
-          ctx.fillStyle = p.muted;
-          ctx.font = '15px sans-serif';
-          ctx.fillText('空列表 []', W / 2, y + ch / 2);
+          prims.push(Lb('empty', 450, y + ch / 2, '空列表 []', { color: p.muted, size: 15 }));
         }
+        return prims;
       }
     },
-    /* 元组解包：打包成对格子，再拆给 x / y */
+    /* 元组解包 */
     tupleUnpack: {
       stats(item, env) {
         const xLoc = backLocals(env, 'x');
@@ -513,131 +608,86 @@
           { label: '当前帧', value: env.idx + 1 }
         ];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
         const t = (nearestLocals(env, 't') || {}).t || null;
         const xLoc = backLocals(env, 'x');
         const yLoc = backLocals(env, 'y');
         const cw = 92, ch = 64, gap = 14;
-        const cx = W / 2, ty = 150;
-        ctx.fillStyle = p.muted;
-        ctx.font = '700 19px sans-serif';
-        ctx.fillText('元组 t（打包 · 不可修改）', cx, ty - 42);
+        const cx = 450, ty = 150;
         const startX = cx - cw - gap / 2;
+        const prims = [];
+        prims.push(Lb('title', cx, ty - 42, '元组 t（打包 · 不可修改）', { color: p.muted, size: 19, weight: 700 }));
         if (t) {
-          ctx.fillStyle = p.muted;
-          ctx.font = '700 34px Consolas, monospace';
-          ctx.fillText('(', startX - 26, ty + ch / 2 + 12);
-          ctx.fillText(')', startX + cw * 2 + gap + 10, ty + ch / 2 + 12);
+          prims.push(Lb('parenL', startX - 26, ty + ch / 2 + 12, '(', { color: p.muted, size: 34, weight: 700, mono: true }));
+          prims.push(Lb('parenR', startX + cw * 2 + gap + 10, ty + ch / 2 + 12, ')', { color: p.muted, size: 34, weight: 700, mono: true }));
           t.forEach((v, k) => {
-            const x = startX + k * (cw + gap);
-            ctx.fillStyle = 'rgba(33, 182, 168, .18)';
-            roundRect(ctx, x, ty, cw, ch, 10);
-            ctx.fill();
-            ctx.strokeStyle = p.accent2;
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-            ctx.fillStyle = p.text;
-            ctx.font = '700 22px Consolas, monospace';
-            ctx.fillText(String(v), x + cw / 2, ty + ch / 2 + 8);
+            prims.push(R('tc' + k, startX + k * (cw + gap), ty, cw, ch, 'rgba(33, 182, 168, .18)', {
+              stroke: p.accent2, lw: 1.5, text: v, textColor: p.text
+            }));
           });
         } else {
-          ctx.fillStyle = p.muted;
-          ctx.font = '15px sans-serif';
-          ctx.fillText('等待打包…', cx, ty + ch / 2);
+          prims.push(Lb('wait', cx, ty + ch / 2, '等待打包…', { color: p.muted, size: 15 }));
         }
-        // 解包箭头
         const by = 320;
         if (t && (xLoc || yLoc)) {
-          ctx.strokeStyle = p.accent2;
-          ctx.lineWidth = 2;
-          ctx.setLineDash([7, 5]);
-          ctx.beginPath();
-          ctx.moveTo(startX + cw / 2, ty + ch + 8);
-          ctx.lineTo(cx - 110, by - 16);
-          ctx.moveTo(startX + cw * 1.5 + gap, ty + ch + 8);
-          ctx.lineTo(cx + 110, by - 16);
-          ctx.stroke();
-          ctx.setLineDash([]);
+          prims.push(Ln('arrow1', startX + cw / 2, ty + ch + 8, cx - 110, by - 16, { color: p.accent2, width: 2, dashed: true }));
+          prims.push(Ln('arrow2', startX + cw * 1.5 + gap, ty + ch + 8, cx + 110, by - 16, { color: p.accent2, width: 2, dashed: true }));
         }
-        // x / y 变量框
         [['x', xLoc, cx - 190], ['y', yLoc, cx + 60]].forEach(([nm, loc, bx]) => {
           const has = loc && nm in loc;
-          ctx.fillStyle = has ? p.accent : 'rgba(35, 137, 195, .12)';
-          roundRect(ctx, bx, by, 130, 62, 12);
-          ctx.fill();
-          ctx.fillStyle = has ? '#fff' : p.muted;
-          ctx.font = '700 16px sans-serif';
-          ctx.fillText(nm + ' =', bx + 24, by + 24);
-          ctx.font = '700 24px Consolas, monospace';
-          ctx.fillText(has ? String(loc[nm]) : '…', bx + 88, by + 42);
+          prims.push(R('var' + nm, bx, by, 130, 62, has ? p.accent : 'rgba(35, 137, 195, .12)', {
+            r: 12, text: nm + ' = ' + (has ? loc[nm] : '…'),
+            textColor: has ? '#fff' : p.muted, font: '700 18px sans-serif'
+          }));
         });
-        ctx.fillStyle = p.muted;
-        ctx.font = '14px sans-serif';
-        ctx.fillText('解包：x, y = t —— 一次性把元组里的值交给多个变量', cx, H - 36);
+        prims.push(Lb('hint', cx, 424, '解包：x, y = t —— 一次性把元组里的值交给多个变量', { color: p.muted, size: 14 }));
+        return prims;
       }
     },
-    /* 字典键值：卡片网格，新增绿 / 修改橙 */
+    /* 字典键值：卡片网格 */
     dictKv: {
       stats(item, env) {
         const cur = (nearestLocals(env, 'scores') || {}).scores || {};
         return [{ label: '键值对数', value: Object.keys(cur).length }, { label: '当前帧', value: env.idx + 1 }];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
         const cur = (nearestLocals(env, 'scores') || {}).scores || null;
         const prev = (prevLocals(env, 'scores') || {}).scores || null;
         const foundLoc = backLocals(env, 'found');
-        const cx = W / 2;
         if (!cur) {
-          ctx.fillStyle = p.muted;
-          ctx.font = '15px sans-serif';
-          ctx.fillText('等待创建字典…', W / 2, 220);
-          return;
+          return [Lb('wait', 450, 220, '等待创建字典…', { color: p.muted, size: 15 })];
         }
         const keys = Object.keys(cur);
         const colW = 250, cardH = 78, gapX = 18, gapY = 18;
         const cols = Math.min(3, Math.max(1, keys.length));
-        const rows = Math.ceil(keys.length / cols);
-        const startX = (W - (cols * colW + (cols - 1) * gapX)) / 2;
+        const startX = (900 - (cols * colW + (cols - 1) * gapX)) / 2;
+        const prims = [];
         keys.forEach((k, idx) => {
           const r = Math.floor(idx / cols), c = idx % cols;
           const x = startX + c * (colW + gapX);
           const y = 140 + r * (cardH + gapY);
           const isNew = prev && !(k in prev);
           const isMod = prev && k in prev && prev[k] !== cur[k];
-          ctx.fillStyle = isNew ? p.success : (isMod ? p.warning : 'rgba(35, 137, 195, .14)');
-          roundRect(ctx, x, y, colW, cardH, 12);
-          ctx.fill();
-          ctx.fillStyle = (isNew || isMod) ? 'rgba(255, 255, 255, .85)' : p.muted;
-          ctx.font = '600 14px sans-serif';
-          ctx.fillText(String(k) + (isNew ? ' · 新增' : (isMod ? ' · 修改' : '')), x + colW / 2, y + 26);
-          ctx.fillStyle = (isNew || isMod) ? '#fff' : p.text;
-          ctx.font = '700 24px Consolas, monospace';
-          ctx.fillText(String(cur[k]), x + colW / 2, y + 56);
+          const fill = isNew ? p.success : (isMod ? p.warning : 'rgba(35, 137, 195, .14)');
+          prims.push(R('kv:' + k, x, y, colW, cardH, fill, {
+            r: 12,
+            sub: k + (isNew ? ' · 新增' : (isMod ? ' · 修改' : '')),
+            subColor: (isNew || isMod) ? 'rgba(255,255,255,.85)' : p.muted,
+            text: cur[k],
+            textColor: (isNew || isMod) ? '#fff' : p.text,
+            textY: 56, subY: 26
+          }));
         });
         if (foundLoc && 'found' in foundLoc) {
-          ctx.fillStyle = p.accent;
-          roundRect(ctx, cx - 190, H - 76, 380, 44, 22);
-          ctx.fill();
-          ctx.fillStyle = '#fff';
-          ctx.font = '700 16px sans-serif';
-          ctx.fillText('scores.get(name, 0) → ' + foundLoc.found, cx, H - 47);
+          prims.push(R('found', 260, 384, 380, 44, p.accent, { r: 22, text: 'scores.get(name, 0) → ' + foundLoc.found, font: '700 16px sans-serif', textY: 28 }));
         }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('键必须唯一：对已有的键赋值就是修改，不是新增', 40, H - 14);
-        ctx.textAlign = 'center';
+        prims.push(Lb('hint', 40, 446, '键必须唯一：对已有的键赋值就是修改，不是新增', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
       }
     },
-    /* 集合运算：去重气泡 + Venn 交集 */
+    /* 集合运算：去重气泡 + Venn */
     setVenn: {
       stats(item, env) {
         const s = (nearestLocals(env, 's') || {}).s || [];
@@ -648,84 +698,57 @@
           { label: '当前帧', value: env.idx + 1 }
         ];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
         const s = (nearestLocals(env, 's') || {}).s || null;
         if (!s) {
-          ctx.fillStyle = p.muted;
-          ctx.font = '15px sans-serif';
-          ctx.fillText('等待创建集合…', W / 2, 220);
-          return;
+          return [Lb('wait', 450, 220, '等待创建集合…', { color: p.muted, size: 15 })];
         }
-        const otherL = nearestLocals(env, 'other');
+        const prims = [];
+        const otherL = backLocals(env, 'other');
         const common = (backLocals(env, 'common') || {}).common || null;
         if (!otherL) {
           const prev = (prevLocals(env, 's') || {}).s || null;
-          ctx.fillStyle = p.text;
-          ctx.font = '600 19px sans-serif';
-          ctx.fillText('集合 s（自动去重 · 无序）', W / 2, 110);
           const added = prev && s.length > prev.length ? s.filter((v) => !prev.includes(v)) : [];
           const removed = prev && s.length < prev.length ? prev.filter((v) => !s.includes(v)) : [];
-          const startX = Math.max(80, W / 2 - (s.length * 62) / 2);
+          prims.push(Lb('title', 450, 110, '集合 s（自动去重 · 无序）', { color: p.text, size: 19, weight: 600 }));
+          const startX = Math.max(80, 450 - (s.length * 62) / 2);
           s.forEach((v, k) => {
-            const isAdd = added.includes(v);
-            bubble(ctx, startX + k * 62 + 26, 230, 27, v, isAdd ? p.success : p.accent);
+            prims.push(Cir('sb:' + v, startX + k * 62 + 26, 230, 27, added.includes(v) ? p.success : p.accent, v));
           });
           removed.forEach((v, k) => {
             const gx = startX + (s.length + k) * 62 + 26;
-            ctx.setLineDash([6, 5]);
-            ctx.strokeStyle = p.danger;
-            ctx.lineWidth = 2;
-            ctx.beginPath(); ctx.arc(gx, 230, 27, 0, Math.PI * 2); ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.fillStyle = p.danger;
-            ctx.font = '700 18px Consolas, monospace';
-            ctx.fillText(String(v), gx, 236);
+            prims.push(Cir('sg:' + v, gx, 230, 27, 'rgba(223, 93, 104, .10)', v, { stroke: p.danger, dashed: true, textColor: p.danger }));
           });
-          if (added.length) {
-            ctx.fillStyle = p.success;
-            ctx.font = '600 15px sans-serif';
-            ctx.fillText('add 添加：' + added.join(', '), W / 2, 300);
-          }
-          if (removed.length) {
-            ctx.fillStyle = p.danger;
-            ctx.font = '600 15px sans-serif';
-            ctx.fillText('discard 移除：' + removed.join(', '), W / 2, 330);
-          }
+          if (added.length) prims.push(Lb('addnote', 450, 300, 'add 添加：' + added.join(', '), { color: p.success, size: 15, weight: 600 }));
+          if (removed.length) prims.push(Lb('rmnote', 450, 330, 'discard 移除：' + removed.join(', '), { color: p.danger, size: 15, weight: 600 }));
         } else {
           const other = otherL.other;
           const sOnly = s.filter((v) => !other.includes(v));
           const oOnly = other.filter((v) => !s.includes(v));
-          const both = (common || s.filter((v) => other.includes(v)));
-          ctx.strokeStyle = p.accent;
-          ctx.lineWidth = 2.5;
-          ctx.beginPath(); ctx.arc(340, 240, 165, 0, Math.PI * 2); ctx.stroke();
-          ctx.beginPath(); ctx.arc(560, 240, 165, 0, Math.PI * 2); ctx.stroke();
-          ctx.fillStyle = 'rgba(35, 137, 195, .08)';
-          ctx.beginPath(); ctx.arc(340, 240, 165, 0, Math.PI * 2); ctx.fill();
-          ctx.beginPath(); ctx.arc(560, 240, 165, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = p.muted;
-          ctx.font = '600 16px sans-serif';
-          ctx.fillText('s（去重后）', 240, 70);
-          ctx.fillText('other', 660, 70);
-          spread(ctx, sOnly, 220, 360, 240, p.accent);
-          spread(ctx, oOnly, 540, 680, 240, p.accent2);
-          spread(ctx, both, 415, 485, 240, p.success);
-          ctx.fillStyle = p.text;
-          ctx.font = '600 17px sans-serif';
-          ctx.fillText('common = s & other → {' + both.join(', ') + '}', W / 2, 430);
-          if (both.length) {
-            ctx.fillStyle = p.success;
-            ctx.font = '13px sans-serif';
-            ctx.fillText('中间绿色 = 两个集合共有的元素（交集）', 450, 455);
-          }
+          const both = common || s.filter((v) => other.includes(v));
+          prims.push(Cir('vennL', 340, 240, 165, 'rgba(35, 137, 195, .08)', undefined, { stroke: p.accent, lw: 2.5 }));
+          prims.push(Cir('vennR', 560, 240, 165, 'rgba(35, 137, 195, .08)', undefined, { stroke: p.accent, lw: 2.5 }));
+          prims.push(Lb('vennLl', 240, 70, 's（去重后）', { color: p.muted, size: 16, weight: 600 }));
+          prims.push(Lb('vennRl', 660, 70, 'other', { color: p.muted, size: 16, weight: 600 }));
+          const spreadPrims = (elems, x1, x2, cy, fill, prefix) => {
+            const n = elems.length;
+            for (let j = 0; j < n; j++) {
+              const x = x1 + (j + 0.5) * ((x2 - x1) / n);
+              const y = cy + (n > 2 ? (j % 2 ? 36 : -36) : 0);
+              prims.push(Cir(prefix + ':' + elems[j], x, y, 26, fill, elems[j]));
+            }
+          };
+          spreadPrims(sOnly, 220, 360, 240, p.accent, 'so');
+          spreadPrims(oOnly, 540, 680, 240, p.accent2, 'oo');
+          spreadPrims(both, 415, 485, 240, p.success, 'bo');
+          prims.push(Lb('formula', 450, 430, 'common = s & other → {' + both.join(', ') + '}', { color: p.text, size: 17, weight: 600 }));
+          if (both.length) prims.push(Lb('vennhint', 450, 455, '中间绿色 = 两个集合共有的元素（交集）', { color: p.success, size: 13 }));
         }
+        return prims;
       }
     },
-    /* 栈：竖直柱，栈顶在上方 */
+    /* 栈：竖直柱 */
     stackViz: {
       stats(item, env) {
         const cur = (nearestLocals(env, 'stack') || {}).stack || [];
@@ -735,85 +758,54 @@
           { label: '当前帧', value: env.idx + 1 }
         ];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
         const cur = (nearestLocals(env, 'stack') || {}).stack || null;
         const prev = (prevLocals(env, 'stack') || {}).stack || null;
         if (!cur) {
-          ctx.fillStyle = p.muted; ctx.font = '15px sans-serif';
-          ctx.fillText('等待创建栈…', W / 2, 230);
-          return;
+          return [Lb('wait', 450, 230, '等待创建栈…', { color: p.muted, size: 15 })];
         }
-        const atPush = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'stack.append(op)');
-        const atPop = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'stack.pop()');
+        const atPush = atLine(env, 'stack.append(op)');
+        const atPop = atLine(env, 'stack.pop()');
         const op = env.frame && env.frame.locals && 'op' in env.frame.locals ? env.frame.locals.op : null;
         const cw = 140, chh = 52, cx = 480, baseY = 408;
         const n = cur.length;
-        // 开口容器（左、右、底三边）
-        ctx.strokeStyle = p.line;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(cx - cw / 2 - 14, baseY - Math.min(n, 7) * chh - 16);
-        ctx.lineTo(cx - cw / 2 - 14, baseY + 6);
-        ctx.lineTo(cx + cw / 2 + 14, baseY + 6);
-        ctx.lineTo(cx + cw / 2 + 14, baseY - Math.min(n, 7) * chh - 16);
-        ctx.stroke();
+        const prims = [];
+        const topCount = Math.min(n, 7);
+        prims.push(Ln('rodL', cx - cw / 2 - 14, baseY - topCount * chh - 16, cx - cw / 2 - 14, baseY + 6, { color: p.line, width: 2.5 }));
+        prims.push(Ln('rodB', cx - cw / 2 - 14, baseY + 6, cx + cw / 2 + 14, baseY + 6, { color: p.line, width: 2.5 }));
+        prims.push(Ln('rodR', cx + cw / 2 + 14, baseY + 6, cx + cw / 2 + 14, baseY - topCount * chh - 16, { color: p.line, width: 2.5 }));
         const from = Math.max(0, n - 7);
         for (let k = from; k < n; k++) {
           const y = baseY - (k - from + 1) * chh;
           const isTop = k === n - 1;
           let fill = 'rgba(35, 137, 195, .16)';
-          if (prev && cur.length > prev.length && isTop) fill = p.success;
-          else if (atPop && isTop) fill = p.danger;
-          else if (atPush && isTop) fill = p.warning;
-          ctx.fillStyle = fill;
-          roundRect(ctx, cx - cw / 2, y, cw, chh - 4, 8);
-          ctx.fill();
-          ctx.fillStyle = (isTop && (fill !== 'rgba(35, 137, 195, .16)')) ? '#fff' : p.text;
-          ctx.font = '700 20px Consolas, monospace';
-          ctx.fillText(String(cur[k]), cx, y + chh / 2 - 4);
-          if (n > 7 && k === from) {
-            ctx.fillStyle = p.muted;
-            ctx.font = '600 12px sans-serif';
-            ctx.fillText('…', cx - cw / 2 - 10, y + chh / 2);
-          }
+          let light = false;
+          if (prev && cur.length > prev.length && isTop) { fill = p.success; light = true; }
+          else if (atPop && isTop) { fill = p.danger; light = true; }
+          else if (atPush && isTop) { fill = p.warning; light = true; }
+          prims.push(R('sc' + k, cx - cw / 2, y, cw, chh - 4, fill, { r: 8, text: cur[k], light }));
         }
+        if (n > 7) prims.push(Lb('more', cx - cw / 2 - 10, baseY - 7 * chh + chh / 2, '…', { color: p.muted, size: 12, weight: 600 }));
         if (n) {
-          const topY = baseY - Math.min(n, 7) * chh;
-          ctx.fillStyle = p.muted;
-          ctx.font = '600 14px sans-serif';
-          ctx.fillText('栈顶 →', cx + cw / 2 + 60, topY + chh / 2 - 8);
+          prims.push(Lb('toplab', cx + cw / 2 + 60, baseY - Math.min(n, 7) * chh + chh / 2 - 8, '栈顶 →', { color: p.muted, size: 14, weight: 600 }));
         }
-        if (atPush && op !== null) {
+        if (atPush && op !== null && op !== undefined) {
           const gy = baseY - Math.min(n, 7) * chh - 8;
-          ctx.setLineDash([6, 5]);
-          ctx.strokeStyle = p.warning;
-          ctx.lineWidth = 2;
-          roundRect(ctx, cx - cw / 2, gy - chh + 4, cw, chh - 4, 8);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = p.warning;
-          ctx.font = '700 20px Consolas, monospace';
-          ctx.fillText(String(op), cx, gy - chh / 2 + 2);
+          prims.push(R('pending', cx - cw / 2, gy - chh + 4, cw, chh - 4, 'rgba(213, 139, 37, .12)', {
+            r: 8, stroke: p.warning, dashed: true, text: op, textColor: p.warning
+          }));
         }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 18px sans-serif';
-        const note = atPush && op !== null ? 'append(' + op + ') → 即将入栈（放到栈顶）'
+        const note = atPush && op !== null && op !== undefined ? 'append(' + op + ') → 即将入栈（放到栈顶）'
           : (atPop ? 'pop() → 即将从栈顶弹出 ' + (n ? cur[n - 1] : '')
           : (n ? 'stack = [' + cur.join(', ') + ']，栈顶 = ' + cur[n - 1] : '空栈，等待操作'));
-        ctx.fillText(note, 46, 110);
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('后进先出：最后放入的元素最先被取出', 46, 136);
-        ctx.fillText('绿色 = 新入栈　橙色 = 即将入栈　红色 = 即将出栈', 46, 158);
-        ctx.textAlign = 'center';
+        prims.push(Lb('note', 46, 110, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint1', 46, 136, '后进先出：最后放入的元素最先被取出', { color: p.muted, size: 13, align: 'left' }));
+        prims.push(Lb('hint2', 46, 158, '绿色 = 新入栈　橙色 = 即将入栈　红色 = 即将出栈', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
       }
     },
-    /* 队列：水平格子，队首在左 */
+    /* 队列：水平格子 */
     queueViz: {
       stats(item, env) {
         const cur = (nearestLocals(env, 'queue') || {}).queue || [];
@@ -823,90 +815,56 @@
           { label: '当前帧', value: env.idx + 1 }
         ];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
         const cur = (nearestLocals(env, 'queue') || {}).queue || null;
         const prev = (prevLocals(env, 'queue') || {}).queue || null;
         if (!cur) {
-          ctx.fillStyle = p.muted; ctx.font = '15px sans-serif';
-          ctx.fillText('等待创建队列…', W / 2, 230);
-          return;
+          return [Lb('wait', 450, 230, '等待创建队列…', { color: p.muted, size: 15 })];
         }
-        const atEnq = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'queue.append(op)');
-        const atDeq = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'queue.pop(0)');
+        const atEnq = atLine(env, 'queue.append(op)');
+        const atDeq = atLine(env, 'queue.pop(0)');
         const op = env.frame && env.frame.locals && 'op' in env.frame.locals ? env.frame.locals.op : null;
         const cw = 88, chh = 64, gap = 12;
         const n = cur.length;
         const totalW = Math.max(n + (atEnq ? 1 : 0), 1) * (cw + gap) - gap;
-        const startX = Math.max(70, (W - totalW) / 2 + (atDeq ? cw / 2 : 0));
+        const startX = Math.max(70, (900 - totalW) / 2 + (atDeq ? cw / 2 : 0));
         const y = 210;
-        // 队首 / 队尾标注
-        ctx.fillStyle = p.muted;
-        ctx.font = '600 14px sans-serif';
-        ctx.fillText('队首（出队 ←）', startX, y - 26);
-        if (n) ctx.fillText('← 队尾（入队）', startX + n * (cw + gap) - gap, y - 26);
+        const prims = [];
+        prims.push(Lb('flab', startX, y - 26, '队首（出队 ←）', { color: p.muted, size: 14, weight: 600 }));
+        if (n) prims.push(Lb('tlab', startX + n * (cw + gap) - gap, y - 26, '← 队尾（入队）', { color: p.muted, size: 14, weight: 600 }));
         for (let k = 0; k < n; k++) {
           const x = startX + k * (cw + gap);
           let fill = 'rgba(35, 137, 195, .16)';
-          if (prev && cur.length > prev.length && k === n - 1) fill = p.success;
-          else if (prev && prev.length === cur.length && cur[k] !== prev[k]) fill = p.warning;
-          else if (atDeq && k === 0) fill = p.danger;
-          ctx.fillStyle = fill;
-          roundRect(ctx, x, y, cw, chh, 10);
-          ctx.fill();
-          ctx.fillStyle = fill === 'rgba(35, 137, 195, .16)' ? p.text : '#fff';
-          ctx.font = '700 22px Consolas, monospace';
-          ctx.fillText(String(cur[k]), x + cw / 2, y + chh / 2 + 8);
+          let light = false;
+          if (prev && cur.length > prev.length && k === n - 1) { fill = p.success; light = true; }
+          else if (prev && prev.length === cur.length && cur[k] !== prev[k]) { fill = p.warning; light = true; }
+          else if (atDeq && k === 0) { fill = p.danger; light = true; }
+          prims.push(R('qc' + k, x, y, cw, chh, fill, { text: cur[k], light }));
         }
-        // 出队幽灵格
         if ((atDeq || (prev && cur.length < prev.length)) && (atDeq ? n : prev.length)) {
           const gx = startX - cw - gap;
-          ctx.setLineDash([6, 5]);
-          ctx.strokeStyle = p.danger;
-          ctx.lineWidth = 2;
-          roundRect(ctx, gx, y, cw, chh, 10);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = p.danger;
-          ctx.font = '700 22px Consolas, monospace';
-          ctx.fillText(String(atDeq ? cur[0] : prev[0]), gx + cw / 2, y + chh / 2 + 8);
+          prims.push(R('qghost', gx, y, cw, chh, 'rgba(223, 93, 104, .12)', {
+            stroke: p.danger, dashed: true, text: atDeq ? cur[0] : prev[0], textColor: p.danger
+          }));
         }
-        // 入队预览格
-        if (atEnq && op !== null) {
+        if (atEnq && op !== null && op !== undefined) {
           const gx = startX + n * (cw + gap);
-          ctx.setLineDash([6, 5]);
-          ctx.strokeStyle = p.warning;
-          ctx.lineWidth = 2;
-          roundRect(ctx, gx, y, cw, chh, 10);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = p.warning;
-          ctx.font = '700 22px Consolas, monospace';
-          ctx.fillText(String(op), gx + cw / 2, y + chh / 2 + 8);
+          prims.push(R('qpending', gx, y, cw, chh, 'rgba(213, 139, 37, .12)', {
+            stroke: p.warning, dashed: true, text: op, textColor: p.warning
+          }));
         }
-        if (!n) {
-          ctx.fillStyle = p.muted;
-          ctx.font = '15px sans-serif';
-          ctx.fillText('空队列 []', startX, y + chh / 2);
-        }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 18px sans-serif';
-        const note = atEnq && op !== null ? 'append(' + op + ') → 即将从队尾入队'
+        if (!n) prims.push(Lb('empty', startX, y + chh / 2, '空队列 []', { color: p.muted, size: 15 }));
+        const note = atEnq && op !== null && op !== undefined ? 'append(' + op + ') → 即将从队尾入队'
           : (atDeq ? 'pop(0) → 即将从队首出队 ' + (n ? cur[0] : '')
           : (n ? 'queue = [' + cur.join(', ') + ']，队首 = ' + cur[0] : '空队列，等待操作'));
-        ctx.fillText(note, 46, 110);
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('先进先出：最先进队的元素最先出队', 46, 136);
-        ctx.fillText('绿色 = 新入队　橙色 = 元素左移　红色 = 即将出队', 46, 158);
-        ctx.textAlign = 'center';
+        prims.push(Lb('note', 46, 110, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint1', 46, 136, '先进先出：最先进队的元素最先出队', { color: p.muted, size: 13, align: 'left' }));
+        prims.push(Lb('hint2', 46, 158, '绿色 = 新入队　橙色 = 元素左移　红色 = 即将出队', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
       }
     },
-    /* 链表：节点盒子 + next 箭头 */
+    /* 链表：节点 + next 箭头 */
     linkViz: {
       stats(item, env) {
         const head = (nearestLocals(env, 'head') || {}).head || null;
@@ -914,14 +872,11 @@
         while (cur && typeof cur === 'object' && 'val' in cur && cnt < 8) { cnt++; cur = cur.next; }
         return [{ label: '节点数', value: cnt }, { label: '当前帧', value: env.idx + 1 }];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
         const head = (nearestLocals(env, 'head') || {}).head || null;
         const prevHead = (prevLocals(env, 'head') || {}).head || null;
-        const atIns = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'head = {"val"');
+        const atIns = atLine(env, 'head = {"val"');
         const v = env.frame && env.frame.locals && 'v' in env.frame.locals ? env.frame.locals.v : null;
         const vals = [];
         let node = head, guard = 0;
@@ -929,84 +884,36 @@
         const prevVals = [];
         node = prevHead; guard = 0;
         while (node && typeof node === 'object' && 'val' in node && guard < 8) { prevVals.push(node.val); node = node.next; guard++; }
-        ctx.fillStyle = p.muted;
-        ctx.font = '600 14px sans-serif';
-        ctx.fillText('head', 70, 178);
+        const prims = [];
+        prims.push(Lb('headlab', 70, 178, 'head', { color: p.muted, size: 14, weight: 600 }));
         if (!vals.length) {
-          ctx.fillStyle = p.muted;
-          ctx.font = '15px sans-serif';
-          ctx.fillText('head = None（空链表）', 500, 240);
+          prims.push(Lb('empty', 500, 240, 'head = None（空链表）', { color: p.muted, size: 15 }));
         }
         const nodeW = 106, nodeH = 54, gap = 46, startX = 100, y = 210;
         for (let k = 0; k < vals.length; k++) {
           const x = startX + k * (nodeW + gap);
           const isNew = !prevVals.length || (vals.length > prevVals.length && k === 0);
-          ctx.strokeStyle = isNew ? p.success : p.accent;
-          ctx.lineWidth = 2;
-          ctx.fillStyle = isNew ? 'rgba(29, 155, 115, .18)' : 'rgba(35, 137, 195, .10)';
-          roundRect(ctx, x, y, nodeW, nodeH, 8);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = p.text;
-          ctx.font = '700 22px Consolas, monospace';
-          ctx.fillText(String(vals[k]), x + 36, y + nodeH / 2 + 8);
-          // 指针格
-          ctx.strokeStyle = p.line;
-          ctx.strokeRect(x + 70, y + 8, nodeW - 78, nodeH - 16);
-          ctx.fillStyle = p.accent2;
-          ctx.beginPath();
-          ctx.arc(x + 70 + (nodeW - 78) / 2, y + nodeH / 2, 4.5, 0, Math.PI * 2);
-          ctx.fill();
-          // next 箭头
+          prims.push(R('ln' + k, x, y, nodeW, nodeH, isNew ? 'rgba(29, 155, 115, .18)' : 'rgba(35, 137, 195, .10)', {
+            stroke: isNew ? p.success : p.accent, lw: 2, text: vals[k],
+            textColor: p.text, font: '700 22px Consolas, monospace', textY: nodeH / 2 + 8
+          }));
+          prims.push(R('lp' + k, x + 70, y + 8, nodeW - 78, nodeH - 16, 'rgba(35, 137, 195, .06)', { r: 6, text: '●', textColor: p.accent2, font: '700 12px Consolas, monospace', textY: nodeH / 2 - 2 }));
           if (k < vals.length - 1) {
-            ctx.strokeStyle = p.accent2;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(x + nodeW, y + nodeH / 2);
-            ctx.lineTo(x + nodeW + gap - 10, y + nodeH / 2);
-            ctx.stroke();
-            ctx.fillStyle = p.accent2;
-            ctx.beginPath();
-            ctx.moveTo(x + nodeW + gap - 4, y + nodeH / 2);
-            ctx.lineTo(x + nodeW + gap - 12, y + nodeH / 2 - 5);
-            ctx.lineTo(x + nodeW + gap - 12, y + nodeH / 2 + 5);
-            ctx.closePath();
-            ctx.fill();
+            prims.push(Ln('la' + k, x + nodeW, y + nodeH / 2, x + nodeW + gap - 10, y + nodeH / 2, { color: p.accent2, width: 2 }));
           }
         }
         if (vals.length) {
-          ctx.fillStyle = p.muted;
-          ctx.font = '600 14px sans-serif';
-          ctx.fillText('next = None（表尾）', startX + (vals.length - 1) * (nodeW + gap) + nodeW / 2 + 20, y - 16);
-          // head 指向第一个节点
-          ctx.strokeStyle = p.accent;
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(88, 186);
-          ctx.lineTo(88, y - 14);
-          ctx.stroke();
-          ctx.fillStyle = p.accent;
-          ctx.beginPath();
-          ctx.moveTo(88, y - 8);
-          ctx.lineTo(83, y - 16);
-          ctx.lineTo(93, y - 16);
-          ctx.closePath();
-          ctx.fill();
+          prims.push(Lb('taillab', startX + (vals.length - 1) * (nodeW + gap) + nodeW / 2 + 20, y - 16, 'next = None（表尾）', { color: p.muted, size: 14, weight: 600 }));
+          prims.push(Ln('headarrow', 88, 186, 88, y - 14, { color: p.accent, width: 2 }));
         }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 18px sans-serif';
         const chainText = vals.length ? 'head → ' + vals.join(' → ') + ' → None' : 'head = None';
-        const note = atIns && v !== null ? '新节点 {"val": ' + v + ', "next": 原head} → 头插' : chainText;
-        ctx.fillText(note, 46, 110);
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('每个节点存一个值和 next 指针；头插 = 新节点接管原来的 head', 46, 136);
-        ctx.fillText('绿色 = 刚插入的节点（新表头）', 46, 158);
-        ctx.textAlign = 'center';
+        prims.push(Lb('note', 46, 110, atIns && v !== null && v !== undefined ? '新节点 {"val": ' + v + ', "next": 原head} → 头插' : chainText, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint1', 46, 136, '每个节点存一个值和 next 指针；头插 = 新节点接管原来的 head', { color: p.muted, size: 13, align: 'left' }));
+        prims.push(Lb('hint2', 46, 158, '绿色 = 刚插入的节点（新表头）', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
       }
     },
-    /* 堆：完全二叉树 + 数组行 */
+    /* 堆：二叉树 + 数组行 */
     heapViz: {
       stats(item, env) {
         const h = (nearestLocals(env, 'h') || {}).h || [];
@@ -1016,22 +923,18 @@
           { label: '当前帧', value: env.idx + 1 }
         ];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
         const h = (nearestLocals(env, 'h') || {}).h || null;
         const prev = (prevLocals(env, 'h') || {}).h || null;
         if (!h) {
-          ctx.fillStyle = p.muted; ctx.font = '15px sans-serif';
-          ctx.fillText('等待创建堆…', W / 2, 230);
-          return;
+          return [Lb('wait', 450, 230, '等待创建堆…', { color: p.muted, size: 15 })];
         }
-        const atPush = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'heappush');
-        const atPop = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'heappop');
+        const atPush = atLine(env, 'heappush');
+        const atPop = atLine(env, 'heappop');
         const op = env.frame && env.frame.locals && 'x' in env.frame.locals ? env.frame.locals.x : null;
         const n = h.length;
+        const prims = [];
         const pos = [];
         for (let i = 0; i < n; i++) {
           const level = Math.floor(Math.log2(i + 1));
@@ -1040,602 +943,51 @@
           const spacing = Math.min(130, 640 / count);
           pos.push({ x: 450 + (idxIn - (count - 1) / 2) * spacing, y: 178 + level * 88 });
         }
-        // 边
-        ctx.strokeStyle = p.line;
-        ctx.lineWidth = 2;
+        const dupCount = {};
+        for (const v of h) dupCount[v] = (dupCount[v] || 0) + 1;
+        const seen = {};
+        const nodeKey = (v, i) => {
+          seen[v] = (seen[v] || 0) + 1;
+          return dupCount[v] > 1 ? 'hn:' + v + '#' + seen[v] : 'hn:' + v;
+        };
         for (let i = 1; i < n; i++) {
           const par = (i - 1) >> 1;
-          ctx.beginPath();
-          ctx.moveTo(pos[par].x, pos[par].y);
-          ctx.lineTo(pos[i].x, pos[i].y);
-          ctx.stroke();
+          prims.push(Ln('he' + i, pos[par].x, pos[par].y, pos[i].x, pos[i].y, { color: p.line, width: 2 }));
         }
-        // 节点
         for (let i = 0; i < n; i++) {
           let fill = p.accent;
+          let light = true;
           if (prev && i >= prev.length) fill = p.success;
           else if (prev && i < prev.length && h[i] !== prev[i]) fill = p.warning;
           if (atPop && i === 0) fill = p.danger;
-          bubble(ctx, pos[i].x, pos[i].y, 25, h[i], fill);
+          prims.push(Cir(nodeKey(h[i], i), pos[i].x, pos[i].y, 25, fill, h[i]));
         }
-        // 数组存储行
-        ctx.fillStyle = p.muted;
-        ctx.font = '600 13px sans-serif';
-        ctx.fillText('数组存储：', 60, 64);
+        prims.push(Lb('arrlab', 60, 64, '数组存储：', { color: p.muted, size: 13, weight: 600, align: 'left' }));
         for (let i = 0; i < n; i++) {
           const x = 150 + i * 44;
-          ctx.fillStyle = 'rgba(35, 137, 195, .14)';
-          roundRect(ctx, x, 46, 38, 32, 6);
-          ctx.fill();
-          ctx.fillStyle = p.text;
-          ctx.font = '700 15px Consolas, monospace';
-          ctx.fillText(String(h[i]), x + 19, 67);
-          ctx.fillStyle = p.muted;
-          ctx.font = '11px sans-serif';
-          ctx.fillText(String(i), x + 19, 90);
+          prims.push(R('ha' + i, x, 46, 38, 32, 'rgba(35, 137, 195, .14)', { r: 6, text: h[i], font: '700 15px Consolas, monospace', textY: 21 }));
+          prims.push(Lb('hai' + i, x + 19, 90, i, { color: p.muted, size: 11, weight: 400 }));
         }
-        if (atPop && n) {
-          ctx.strokeStyle = p.danger;
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(pos[0].x, pos[0].y, 32, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 18px sans-serif';
-        const note = atPush && op !== null ? 'heappush(' + op + ') → 入堆，比父节点小就上浮'
+        if (atPop && n) prims.push(Ring('popring', pos[0].x, pos[0].y, 32, { color: p.danger }));
+        const note = atPush && op !== null && op !== undefined ? 'heappush(' + op + ') → 入堆，比父节点小就上浮'
           : (atPop ? 'heappop() → 即将取出堆顶最小值 ' + (n ? h[0] : '') + '，末尾元素补位后下沉'
           : (n ? 'h = [' + h.join(', ') + ']，堆顶（最小）= ' + h[0] : '空堆，等待入堆'));
-        ctx.fillText(note, 46, 128);
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('最小堆：每个节点 ≤ 它的孩子；绿色 = 新入堆　橙色 = 位置调整　红色 = 即将出堆', 46, 154);
-        ctx.textAlign = 'center';
+        prims.push(Lb('note', 46, 128, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint', 46, 154, '最小堆：每个节点 ≤ 它的孩子；绿色 = 新入堆　橙色 = 位置调整　红色 = 即将出堆', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
       }
     },
-    /* 顺序查找：逐格比对 */
-    linearSearch: {
-      stats(item, env) {
-        const iLoc = backLocals(env, 'i');
-        const tgt = (backLocals(env, 'target') || {}).target;
-        const found = env.frame && env.frame.line === window.ALGO_LINE_OF(item.code, 'return i');
-        return [
-          { label: '已比对', value: iLoc && typeof iLoc.i === 'number' ? iLoc.i + 1 : 0 },
-          { label: 'target', value: tgt === undefined ? '—' : String(tgt) },
-          { label: '结果', value: found && iLoc ? '下标 ' + iLoc.i : '查找中' },
-          { label: '当前帧', value: env.idx + 1 }
-        ];
-      },
-      draw(ctx, env) {
-        const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
-        const arr = (nearestLocals(env, 'arr') || {}).arr || [];
-        const iLoc = backLocals(env, 'i');
-        const tgt = (backLocals(env, 'target') || {}).target;
-        const found = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'return i');
-        const n = arr.length;
-        const cw = 84, chh = 64, gap = 12;
-        const startX = (W - (n * (cw + gap) - gap)) / 2;
-        const y = 220;
-        // target 徽章
-        ctx.fillStyle = p.accent;
-        roundRect(ctx, W / 2 - 130, 70, 260, 50, 12);
-        ctx.fill();
-        ctx.fillStyle = '#fff';
-        ctx.font = '700 20px sans-serif';
-        ctx.fillText('target = ' + (tgt === undefined ? '…' : tgt), W / 2, 102);
-        for (let k = 0; k < n; k++) {
-          const x = startX + k * (cw + gap);
-          let fill = 'rgba(35, 137, 195, .16)';
-          let txtColor = p.text;
-          if (iLoc && typeof iLoc.i === 'number') {
-            if (found && k === iLoc.i) { fill = p.success; txtColor = '#fff'; }
-            else if (k < iLoc.i) fill = 'rgba(115, 138, 165, .18)';
-            else if (k === iLoc.i && !found) { fill = p.warning; txtColor = '#fff'; }
-          }
-          ctx.fillStyle = fill;
-          roundRect(ctx, x, y, cw, chh, 10);
-          ctx.fill();
-          ctx.fillStyle = txtColor;
-          ctx.font = '700 22px Consolas, monospace';
-          ctx.fillText(String(arr[k]), x + cw / 2, y + chh / 2 + 8);
-          ctx.fillStyle = p.muted;
-          ctx.font = '12px sans-serif';
-          ctx.fillText('[' + k + ']', x + cw / 2, y + chh + 18);
-          // 已比对的 ✗
-          if (iLoc && typeof iLoc.i === 'number' && k < iLoc.i && !(found && k === iLoc.i)) {
-            ctx.fillStyle = p.muted;
-            ctx.font = '700 15px sans-serif';
-            ctx.fillText('✗', x + cw - 12, y + 14);
-          }
-        }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 18px sans-serif';
-        let note = '从下标 0 开始逐个比对…';
-        if (found) note = iLoc ? '找到 ' + tgt + '！位置 = 下标 ' + iLoc.i + '，返回 ' + iLoc.i : '';
-        else if (iLoc && typeof iLoc.i === 'number') note = '正在比对 arr[' + iLoc.i + '] = ' + (iLoc.i < n ? arr[iLoc.i] : '') + (iLoc.i < n && arr[iLoc.i] === tgt ? '，命中！' : '，不等于 ' + tgt + '，继续');
-        else note = 'for i in range(len(arr)) → 从头开始';
-        ctx.fillText(note, 46, 330);
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('橙色 = 正在比对　灰色 ✗ = 已排除　绿色 = 命中', 46, 356);
-        ctx.fillText('数据不需要有序，但最坏要找 n 次', 46, 380);
-        ctx.textAlign = 'center';
-      }
-    },
-    /* 二分查找：有序数组 + L / M / R 指针 */
-    binarySearch: {
-      stats(item, env) {
-        const lLoc = backLocals(env, 'left');
-        const rLoc = backLocals(env, 'right');
-        const mLoc = backLocals(env, 'mid');
-        return [
-          { label: '区间', value: lLoc ? '[' + lLoc.left + ', ' + (rLoc ? rLoc.right : '—') + ']' : '—' },
-          { label: 'mid', value: mLoc && 'mid' in mLoc ? String(mLoc.mid) : '—' },
-          { label: '当前帧', value: env.idx + 1 }
-        ];
-      },
-      draw(ctx, env) {
-        const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
-        const arr = (nearestLocals(env, 'arr') || {}).arr || [];
-        const tgt = (backLocals(env, 'target') || {}).target;
-        const lLoc = backLocals(env, 'left');
-        const rLoc = backLocals(env, 'right');
-        const mLoc = backLocals(env, 'mid');
-        const n = arr.length;
-        const cw = 74, chh = 60, gap = 10;
-        const startX = (W - (n * (cw + gap) - gap)) / 2;
-        const y = 230;
-        // target 徽章
-        ctx.fillStyle = p.accent;
-        roundRect(ctx, W / 2 - 130, 40, 260, 44, 12);
-        ctx.fill();
-        ctx.fillStyle = '#fff';
-        ctx.font = '700 19px sans-serif';
-        ctx.fillText('target = ' + (tgt === undefined ? '…' : tgt), W / 2, 69);
-        const left = lLoc ? lLoc.left : 0;
-        const right = rLoc ? rLoc.right : n - 1;
-        const mid = mLoc && 'mid' in mLoc ? mLoc.mid : null;
-        const found = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'return mid');
-        for (let k = 0; k < n; k++) {
-          const x = startX + k * (cw + gap);
-          const inRange = k >= left && k <= right;
-          let fill = inRange ? 'rgba(35, 137, 195, .18)' : 'rgba(115, 138, 165, .14)';
-          let txtColor = inRange ? p.text : p.muted;
-          if (found && k === mid) { fill = p.success; txtColor = '#fff'; }
-          else if (k === mid && inRange) { fill = p.warning; txtColor = '#fff'; }
-          ctx.fillStyle = fill;
-          roundRect(ctx, x, y, cw, chh, 10);
-          ctx.fill();
-          ctx.fillStyle = txtColor;
-          ctx.font = '700 21px Consolas, monospace';
-          ctx.fillText(String(arr[k]), x + cw / 2, y + chh / 2 + 8);
-          ctx.fillStyle = inRange ? p.muted : 'rgba(115, 138, 165, .6)';
-          ctx.font = '12px sans-serif';
-          ctx.fillText('[' + k + ']', x + cw / 2, y + chh + 18);
-          if (!inRange) {
-            ctx.fillStyle = 'rgba(115, 138, 165, .55)';
-            ctx.font = '700 14px sans-serif';
-            ctx.fillText('✗', x + cw - 10, y + 12);
-          }
-        }
-        // L / R / M 指针
-        if (lLoc) {
-          const px = (i) => startX + i * (cw + gap) + cw / 2;
-          ctx.font = '700 15px sans-serif';
-          if (left >= 0 && left < n) {
-            ctx.fillStyle = p.accent2;
-            ctx.fillText('L', px(left), y - 12);
-            ctx.strokeStyle = p.accent2;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(px(left), y - 8);
-            ctx.lineTo(px(left), y - 2);
-            ctx.stroke();
-          }
-          if (right >= 0 && right < n) {
-            ctx.fillStyle = p.accent2;
-            ctx.fillText('R', px(right), y - 12);
-          }
-          if (mid !== null && mid >= 0 && mid < n) {
-            ctx.fillStyle = p.warning;
-            ctx.font = '700 15px sans-serif';
-            ctx.fillText('M', px(mid), y + chh + 38);
-            ctx.strokeStyle = p.warning;
-            ctx.beginPath();
-            ctx.moveTo(px(mid), y + chh + 26);
-            ctx.lineTo(px(mid), y + chh + 22);
-            ctx.stroke();
-          }
-          // 区间下划线
-          ctx.strokeStyle = p.accent2;
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.moveTo(px(left) - cw / 2 + 6, y + chh + 10);
-          ctx.lineTo(px(right) + cw / 2 - 6, y + chh + 10);
-          ctx.stroke();
-        }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 18px sans-serif';
-        let note = 'sorted(arr) → 排好序才能二分';
-        if (found) note = mid !== null ? '找到 ' + tgt + '！返回下标 ' + mid : '';
-        else if (mLoc && 'mid' in mLoc) {
-          const mv = mid >= 0 && mid < n ? arr[mid] : null;
-          if (mv === tgt) note = 'arr[' + mid + '] = ' + mv + ' = target，命中！';
-          else if (mv !== null && mv < tgt) note = 'arr[' + mid + '] = ' + mv + ' < ' + tgt + ' → 目标在右半边，left = mid + 1';
-          else if (mv !== null) note = 'arr[' + mid + '] = ' + mv + ' > ' + tgt + ' → 目标在左半边，right = mid - 1';
-        } else if (lLoc) note = 'while left <= right → 每轮取中间位置 mid = (left + right) // 2';
-        ctx.fillText(note, 46, 348);
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('蓝色下划线 = 当前搜索区间　橙色 M = mid　灰色 ✗ = 已排除　绿色 = 命中', 46, 374);
-        ctx.fillText('每次比较淘汰一半，1000 个数据最多 10 次', 46, 398);
-        ctx.textAlign = 'center';
-      }
-    },
-    /* 选择排序：i 定位 / j 扫描 / min_idx 当前最小 */
-    selectBars: {
-      stats(item, env) {
-        const ifLine = window.ALGO_LINE_OF(item.code, 'if arr[j] < arr[min_idx]');
-        const swapLine = window.ALGO_LINE_OF(item.code, 'arr[i], arr[min_idx]');
-        let compares = 0, swaps = 0;
-        for (let k = 0; k <= env.idx; k++) {
-          const line = env.frames[k] && env.frames[k].line;
-          if (line === ifLine) compares++;
-          if (line === swapLine) swaps++;
-        }
-        return [{ label: '比较', value: compares }, { label: '交换', value: swaps }, { label: '当前帧', value: env.idx + 1 }];
-      },
-      draw(ctx, env) {
-        const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        const loc = nearestLocals(env, 'arr') || {};
-        const arr = loc.arr || [];
-        const iLoc = nearestLocals(env, 'min_idx');
-        const jLoc = nearestLocals(env, 'j');
-        const i = 'i' in loc ? loc.i : -1;
-        const minIdx = iLoc ? iLoc.min_idx : -1;
-        const j = jLoc ? jLoc.j : -1;
-        const atCompare = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'if arr[j] < arr[min_idx]');
-        const atSwap = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'arr[i], arr[min_idx]');
-        const n = arr.length;
-        const cw = Math.min(84, (W - 140) / n - 10), ch = 60, gap = 10;
-        const startX = (W - (n * (cw + gap) - gap)) / 2;
-        const y = 220;
-        ctx.textAlign = 'center';
-        rowCells(ctx, arr, y, startX, cw, ch, gap, (k) => {
-          if (i >= 0 && k < i) return { fill: p.success, light: true };
-          if (atSwap && (k === i || k === minIdx)) return { fill: p.danger, light: true };
-          if (k === minIdx) return { fill: p.accent2, light: true };
-          if (atCompare && k === j) return { fill: p.warning, light: true };
-          if (k === i) return { fill: 'rgba(35, 137, 195, .30)' };
-          return { fill: 'rgba(35, 137, 195, .14)' };
-        }, true, p.muted, p.text);
-        // min 标签
-        if (minIdx >= 0) {
-          ctx.fillStyle = p.accent2;
-          ctx.font = '700 14px sans-serif';
-          ctx.fillText('min', startX + minIdx * (cw + gap) + cw / 2, y + ch + 34);
-        }
-        if (atSwap && i >= 0) {
-          ctx.strokeStyle = p.danger;
-          ctx.lineWidth = 2.5;
-          ctx.setLineDash([6, 5]);
-          roundRect(ctx, startX + i * (cw + gap), y - 8, cw, ch + 16, 10);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 18px sans-serif';
-        let note = 'n = ' + n + '，第 ' + (i + 1) + ' 轮：从 [' + (i + 1) + '..' + (n - 1) + '] 中找最小值';
-        if (atCompare && j >= 0) note = 'arr[' + j + ']=' + (j < n ? arr[j] : '') + (minIdx >= 0 && j < n && arr[j] < arr[minIdx] ? ' < arr[' + minIdx + ']=' + arr[minIdx] + ' → 更新 min_idx=' + j : ' ≥ arr[' + (minIdx >= 0 ? minIdx : 0) + ']=' + (minIdx >= 0 ? arr[minIdx] : '') + ' → min 不变');
-        else if (atSwap) note = '本轮最小值 ' + (minIdx >= 0 ? arr[minIdx] : '') + ' 与 arr[' + i + '] 交换 → 位置 ' + i + ' 就绪';
-        ctx.fillText(note, 46, 330);
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('绿色 = 已就位　青色 min = 当前最小　橙色 = 正在比较　红色 = 即将交换', 46, 356);
-        ctx.fillText('每轮选出最小值放前面，交换次数最少（最多 n-1 次）', 46, 380);
-        ctx.textAlign = 'center';
-      }
-    },
-    /* 插入排序：key 卡片 + 后移 */
-    insertBars: {
-      stats(item, env) {
-        const whileLine = window.ALGO_LINE_OF(item.code, 'while j >= 0');
-        const shiftLine = window.ALGO_LINE_OF(item.code, 'arr[j + 1] = arr[j]');
-        let compares = 0, moves = 0;
-        for (let k = 0; k <= env.idx; k++) {
-          const line = env.frames[k] && env.frames[k].line;
-          if (line === whileLine) compares++;
-          if (line === shiftLine) moves++;
-        }
-        return [{ label: '比较', value: compares }, { label: '移动', value: moves }, { label: '当前帧', value: env.idx + 1 }];
-      },
-      draw(ctx, env) {
-        const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        const loc = nearestLocals(env, 'arr') || {};
-        const arr = loc.arr || [];
-        const iLoc = nearestLocals(env, 'i');
-        const keyLoc = backLocals(env, 'key');
-        const jLoc = nearestLocals(env, 'j');
-        const i = 'i' in loc ? loc.i : -1;
-        const key = keyLoc ? keyLoc.key : null;
-        const keyStale = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'key = arr[i]');
-        const keyShown = key !== null && !keyStale;
-        const j = jLoc ? jLoc.j : -1;
-        const atShift = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'arr[j + 1] = arr[j]');
-        const atInsert = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'arr[j + 1] = key');
-        const atWhile = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'while j >= 0');
-        const n = arr.length;
-        const cw = Math.min(84, (W - 140) / n - 10), ch = 60, gap = 10;
-        const startX = (W - (n * (cw + gap) - gap)) / 2;
-        const y = 230;
-        ctx.textAlign = 'center';
-        rowCells(ctx, arr, y, startX, cw, ch, gap, (k) => {
-          if (atInsert && k === j + 1) return { fill: p.success, light: true };
-          if (i >= 0 && k < i) return { fill: p.success, light: true };
-          if (atShift && k === j) return { fill: p.warning, light: true };
-          if (k === i) return { fill: 'rgba(35, 137, 195, .30)' };
-          return { fill: 'rgba(35, 137, 195, .14)' };
-        }, true, p.muted, p.text);
-        // key 卡片
-        if (keyShown) {
-          ctx.fillStyle = p.accent;
-          roundRect(ctx, W / 2 - 80, 92, 160, 46, 12);
-          ctx.fill();
-          ctx.fillStyle = '#fff';
-          ctx.font = '700 19px sans-serif';
-          ctx.fillText('key = ' + key, W / 2, 121);
-          const slot = j + 1;
-          if (slot >= 0 && slot < n) {
-            const px = startX + slot * (cw + gap) + cw / 2;
-            ctx.strokeStyle = atInsert ? p.success : p.accent;
-            ctx.lineWidth = 2;
-            ctx.setLineDash([5, 4]);
-            ctx.beginPath();
-            ctx.moveTo(W / 2, 140);
-            ctx.lineTo(px, y - 12);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.fillStyle = atInsert ? p.success : p.accent;
-            ctx.font = '700 13px sans-serif';
-            ctx.fillText('插入位置 [' + slot + ']', px, y - 20);
-          }
-        }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 18px sans-serif';
-        let note = 'n = ' + n;
-        if (atWhile && j >= 0) note = j >= 0 && j < n && arr[j] > key ? 'arr[' + j + ']=' + arr[j] + ' > key=' + key + ' → 需要继续后移' : (j >= 0 ? 'arr[' + j + ']=' + arr[j] + ' ≤ key → 停，插入到 [' + (j + 1) + ']' : 'j < 0 → key 插到最前面 [0]');
-        else if (atShift && j >= 0) note = 'arr[' + j + ']=' + (j < n ? arr[j] : '') + ' 后移到 [' + (j + 1) + ']，j 减 1 继续向前看';
-        else if (atInsert && j >= 0) note = 'key=' + key + ' 插入 [' + (j + 1) + ']，前 ' + (i + 1) + ' 个已有序';
-        else if (i >= 0) note = '新的一轮：key = arr[' + i + ']=' + (i < n ? arr[i] : '') + '，向前找插入位置';
-        ctx.fillText(note, 46, 340);
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('绿色 = 已有序　橙色 = 正在后移　青色 = 本轮 key 的原始位置', 46, 366);
-        ctx.fillText('像摸扑克牌：新牌与手里已排好的牌从右往左比较', 46, 390);
-        ctx.textAlign = 'center';
-      }
-    },
-    /* 归并排序：left / right / merged 三行 */
-    mergeViz: {
-      stats(item, env) {
-        const cmpLine = window.ALGO_LINE_OF(item.code, 'left[i] <= right[j]');
-        let compares = 0;
-        for (let k = 0; k <= env.idx; k++) {
-          if (env.frames[k] && env.frames[k].line === cmpLine) compares++;
-        }
-        const merged = (backLocals(env, 'merged') || {}).merged;
-        return [
-          { label: '比较', value: compares },
-          { label: 'merged 长度', value: merged ? merged.length : 0 },
-          { label: '当前帧', value: env.idx + 1 }
-        ];
-      },
-      draw(ctx, env) {
-        const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
-        const left = (backLocals(env, 'left') || {}).left || null;
-        const right = (backLocals(env, 'right') || {}).right || null;
-        const merged = (backLocals(env, 'merged') || {}).merged || null;
-        const iLoc = backLocals(env, 'i');
-        const jLoc = backLocals(env, 'j');
-        const atCmp = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'left[i] <= right[j]');
-        const baseLine = window.ALGO_LINE_OF(currentItem.code, 'if len(arr) <= 1');
-        const atBase = env.frame && env.frame.line === baseLine;
-        const cw = 56, ch = 50, gap = 8;
-        const rowX = (cells) => (W - (cells.length * (cw + gap) - gap)) / 2;
-        const label = (t, y) => {
-          ctx.fillStyle = p.muted;
-          ctx.font = '600 14px sans-serif';
-          ctx.textAlign = 'left';
-          ctx.fillText(t, 46, y + ch / 2 + 4);
-          ctx.textAlign = 'center';
-        };
-        let note = '';
-        if (!left && !right) {
-          const arr = (nearestLocals(env, 'arr') || {}).arr || [];
-          const midLoc = backLocals(env, 'mid');
-          rowCells(ctx, arr, 200, rowX(arr), cw, ch, gap, () => ({ fill: 'rgba(35, 137, 195, .16)' }), true, p.muted, p.text);
-          if (midLoc && 'mid' in midLoc && arr.length) {
-            const dx = rowX(arr) + midLoc.mid * (cw + gap) - gap / 2;
-            ctx.strokeStyle = p.accent2;
-            ctx.lineWidth = 2.5;
-            ctx.setLineDash([6, 5]);
-            ctx.beginPath();
-            ctx.moveTo(dx, 190);
-            ctx.lineTo(dx, 260);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.fillStyle = p.accent2;
-            ctx.font = '600 13px sans-serif';
-            ctx.fillText('mid=' + midLoc.mid + ' 拆分', dx, 278);
-            note = '拆成两半：[' + arr.slice(0, midLoc.mid).join(', ') + '] 和 [' + arr.slice(midLoc.mid).join(', ') + ']';
-          } else if (atBase) {
-            note = '长度 ≤ 1 → 直接返回（递归出口）';
-          } else {
-            note = '递归拆分中…';
-          }
-        } else {
-          const i = iLoc && 'i' in iLoc ? iLoc.i : -1;
-          const j = jLoc && 'j' in jLoc ? jLoc.j : -1;
-          label('left（已排好）', 120);
-          rowCells(ctx, left, 120, rowX(left), cw, ch, gap, (k) => {
-            if (atCmp && k === i) return { fill: p.warning, light: true };
-            return { fill: 'rgba(35, 137, 195, .16)' };
-          }, false, p.muted, p.text);
-          label('right（已排好）', 195);
-          rowCells(ctx, right, 195, rowX(right), cw, ch, gap, (k) => {
-            if (atCmp && k === j) return { fill: p.warning, light: true };
-            return { fill: 'rgba(33, 182, 168, .16)' };
-          }, false, p.muted, p.text);
-          label('merged（合并结果）', 290);
-          rowCells(ctx, merged || [], 290, rowX(merged || []), cw, ch, gap, () => ({ fill: p.accent, light: true }), false, p.muted, p.text);
-          if (merged) {
-            const nx = rowX(merged) + merged.length * (cw + gap) - gap / 2;
-            ctx.setLineDash([5, 4]);
-            ctx.strokeStyle = p.muted;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(nx, 280);
-            ctx.lineTo(nx, 348);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.fillStyle = p.muted;
-            ctx.font = '12px sans-serif';
-            ctx.fillText('下一个', nx, 366);
-          }
-          if (atCmp && i >= 0 && j >= 0) {
-            const lv = i < left.length ? left[i] : null;
-            const rv = j < right.length ? right[j] : null;
-            note = lv !== null && rv !== null ? 'left[' + i + ']=' + lv + (lv <= rv ? ' ≤ ' : ' > ') + 'right[' + j + ']=' + rv + (lv <= rv ? ' → 取左' : ' → 取右') : '';
-          } else if (merged && left && merged.length === left.length + right.length) {
-            note = '两边都取完了 → 本层合并完成，返回给上一层';
-          } else {
-            note = '把两边较小的队首依次追加到 merged';
-          }
-        }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 18px sans-serif';
-        ctx.fillText(note, 46, 408);
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('橙色 = 正在比较的队首　青色 = right 行　蓝色 = 已合并进结果', 46, 434);
-        ctx.textAlign = 'center';
-      }
-    },
-    /* 快速排序：pivot + 左右分区桶 */
-    quickViz: {
-      stats(item, env) {
-        const cmpLine = window.ALGO_LINE_OF(item.code, 'x < pivot');
-        let compares = 0;
-        for (let k = 0; k <= env.idx; k++) {
-          if (env.frames[k] && env.frames[k].line === cmpLine) compares++;
-        }
-        const l = (backLocals(env, 'left') || {}).left;
-        const r = (backLocals(env, 'right') || {}).right;
-        return [
-          { label: '比较', value: compares },
-          { label: '左桶', value: l ? l.length : 0 },
-          { label: '右桶', value: r ? r.length : 0 },
-          { label: '当前帧', value: env.idx + 1 }
-        ];
-      },
-      draw(ctx, env) {
-        const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
-        const pivotLoc = backLocals(env, 'pivot');
-        const pivot = pivotLoc ? pivotLoc.pivot : null;
-        const left = (backLocals(env, 'left') || {}).left || null;
-        const right = (backLocals(env, 'right') || {}).right || null;
-        const xLoc = backLocals(env, 'x');
-        const atCmp = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'x < pivot');
-        const baseLine = window.ALGO_LINE_OF(currentItem.code, 'if len(arr) <= 1');
-        const atBase = env.frame && env.frame.line === baseLine;
-        const cw = 56, ch = 50, gap = 8;
-        const rowX = (cells) => (W - (cells.length * (cw + gap) - gap)) / 2;
-        const label = (t, y) => {
-          ctx.fillStyle = p.muted;
-          ctx.font = '600 14px sans-serif';
-          ctx.textAlign = 'left';
-          ctx.fillText(t, 46, y + ch / 2 + 4);
-          ctx.textAlign = 'center';
-        };
-        if (pivot !== null) {
-          ctx.fillStyle = p.danger;
-          roundRect(ctx, W / 2 - 100, 78, 200, 46, 12);
-          ctx.fill();
-          ctx.fillStyle = '#fff';
-          ctx.font = '700 19px sans-serif';
-          ctx.fillText('pivot = ' + pivot, W / 2, 107);
-        }
-        let note = '';
-        if (pivot === null) {
-          note = atBase ? '长度 ≤ 1 → 直接返回（递归出口）' : '递归处理中…';
-        } else {
-          const x = xLoc && 'x' in xLoc ? xLoc.x : null;
-          label('left（比 pivot 小）', 160);
-          rowCells(ctx, left || [], 160, rowX(left || []), cw, ch, gap, (k) => {
-            if (atCmp === false && x !== null && left && left[k] === x && k === left.length - 1) return { fill: p.accent2, light: true };
-            return { fill: 'rgba(35, 137, 195, .16)' };
-          }, false, p.muted, p.text);
-          label('right（≥ pivot）', 245);
-          rowCells(ctx, right || [], 245, rowX(right || []), cw, ch, gap, (k) => {
-            if (atCmp === false && x !== null && right && right[k] === x && k === right.length - 1) return { fill: p.accent2, light: true };
-            return { fill: 'rgba(33, 182, 168, .16)' };
-          }, false, p.muted, p.text);
-          if (atCmp && x !== null) note = x < pivot ? x + ' < pivot(' + pivot + ') → 进左桶' : x + ' ≥ pivot(' + pivot + ') → 进右桶';
-          else if (left && right && pivotLoc) {
-            const arr = (nearestLocals(env, 'arr') || {}).arr || [];
-            if (left.length + right.length === arr.length - 1) note = '分区完成 → demo(left) + [pivot] + demo(right) 分别递归';
-            else note = '遍历 arr[:-1]，逐个与基准比较后进桶';
-          }
-        }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 18px sans-serif';
-        ctx.fillText(note, 46, 330);
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('基准取当前数组最后一个元素；两个桶各自再递归同样流程', 46, 356);
-        ctx.fillText('每一层递归都把问题规模减小，直到长度 ≤ 1', 46, 380);
-        ctx.textAlign = 'center';
-      }
-    },
-    /* 汉诺塔：三根柱子实时重放 moves */
+    /* 汉诺塔：盘片滑动 */
     hanoi: {
       stats(item, env) {
         const moves = (nearestLocals(env, 'moves') || {}).moves || [];
         return [{ label: '已移动', value: moves.length }, { label: '当前帧', value: env.idx + 1 }];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
         const moves = (nearestLocals(env, 'moves') || {}).moves || null;
         if (!moves) {
-          ctx.fillStyle = p.muted; ctx.font = '15px sans-serif';
-          ctx.fillText('等待递归开始…', W / 2, 230);
-          return;
+          return [Lb('wait', 450, 230, '等待递归开始…', { color: p.muted, size: 15 })];
         }
         const nInput = Number((document.querySelector('#inputFields input[data-key="n"]') || {}).value) || 3;
         const n = Math.max(1, Math.min(4, nInput));
@@ -1650,65 +1002,41 @@
           ? [env.frame.locals.src, env.frame.locals.dst] : null;
         const names = ['A', 'B', 'C'];
         const px = [200, 450, 700];
-        const baseY = 380, rodH = 240, dw = 40;
-        ctx.strokeStyle = p.line;
-        ctx.lineWidth = 3;
+        const baseY = 380, rodH = 240;
+        const prims = [];
         for (let r = 0; r < 3; r++) {
-          ctx.beginPath();
-          ctx.moveTo(px[r], baseY - rodH);
-          ctx.lineTo(px[r], baseY);
-          ctx.lineTo(px[r] + 120, baseY);
-          ctx.stroke();
-          ctx.fillStyle = p.muted;
-          ctx.font = '700 18px sans-serif';
-          ctx.fillText(names[r], px[r] + 60, baseY + 30);
+          prims.push(Ln('rodv' + r, px[r], baseY - rodH, px[r], baseY, { color: p.line, width: 3 }));
+          prims.push(Ln('rodb' + r, px[r], baseY, px[r] + 120, baseY, { color: p.line, width: 3 }));
+          prims.push(Lb('rodname' + r, px[r] + 60, baseY + 30, names[r], { color: p.muted, size: 18, weight: 700 }));
         }
-        const diskColor = (d) => {
-          const shades = ['#df5d68', '#d58b25', '#21b6a8', '#2389c3'];
-          return shades[(d - 1) % 4];
-        };
+        const diskColor = (d) => ['#df5d68', '#d58b25', '#21b6a8', '#2389c3'][(d - 1) % 4];
         for (let r = 0; r < 3; r++) {
-          const name = names[r];
-          const stack = pegs[name];
-          for (let k = 0; k < stack.length; k++) {
-            const d = stack[k];
+          const stackArr = pegs[names[r]];
+          for (let k = 0; k < stackArr.length; k++) {
+            const d = stackArr[k];
             const w = 30 + d * 24;
-            ctx.fillStyle = diskColor(d);
-            roundRect(ctx, px[r] + 60 - w / 2, baseY - (k + 1) * 26, w, 22, 8);
-            ctx.fill();
-            ctx.fillStyle = '#fff';
-            ctx.font = '700 13px sans-serif';
-            ctx.fillText(String(d), px[r] + 60, baseY - (k + 1) * 26 + 16);
+            prims.push(R('disk' + d, px[r] + 60 - w / 2, baseY - (k + 1) * 26, w, 22, diskColor(d), {
+              r: 8, text: d, font: '700 13px sans-serif', textY: 16
+            }));
           }
         }
         if (pending && pending[0]) {
-          ctx.strokeStyle = p.warning;
-          ctx.lineWidth = 3;
           for (const nm of pending) {
             const r = names.indexOf(nm);
-            if (r >= 0) ctx.strokeRect(px[r] + 40, baseY - rodH - 8, 140, rodH + 18);
+            if (r >= 0) prims.push(Ring('ring' + nm, px[r] + 70, baseY - rodH / 2, 60, { color: p.warning, width: 3 }));
           }
           const movingDisk = pegs[pending[0]].length ? pegs[pending[0]][pegs[pending[0]].length - 1] : '';
-          ctx.fillStyle = p.warning;
-          ctx.font = '700 18px sans-serif';
-          ctx.fillText('即将移动 盘 ' + movingDisk + '：' + pending[0] + ' → ' + pending[1], W / 2, 92);
+          prims.push(Lb('pnote', 450, 92, '即将移动 盘 ' + movingDisk + '：' + pending[0] + ' → ' + pending[1], { color: p.warning, size: 18, weight: 700 }));
         } else if (moves.length) {
-          ctx.fillStyle = p.text;
-          ctx.font = '700 18px sans-serif';
-          ctx.fillText('已完成 ' + moves.length + ' 步移动', W / 2, 92);
+          prims.push(Lb('pnote', 450, 92, '已完成 ' + moves.length + ' 步移动', { color: p.text, size: 18, weight: 700 }));
         } else {
-          ctx.fillStyle = p.muted;
-          ctx.font = '700 18px sans-serif';
-          ctx.fillText('递归展开中，还没有盘移动…', W / 2, 92);
+          prims.push(Lb('pnote', 450, 92, '递归展开中，还没有盘移动…', { color: p.muted, size: 18, weight: 700 }));
         }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('橙框 = 本步涉及的两根柱子；每次都是把“上面 n-1 个”先挪开，再移最大盘', 46, 432);
-        ctx.textAlign = 'center';
+        prims.push(Lb('hint', 46, 432, '橙框 = 本步涉及的两根柱子；每次都是把“上面 n-1 个”先挪开，再移最大盘', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
       }
     },
-    /* 斐波那契调用树：按 call/ret 帧展开 */
+    /* 斐波那契调用树 */
     fibTree: {
       stats(item, env) {
         let calls = 0, depth = 0;
@@ -1720,11 +1048,8 @@
         }
         return [{ label: '已调用', value: calls }, { label: '当前栈深', value: depth }, { label: '当前帧', value: env.idx + 1 }];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
         const nodes = [];
         const stack = [];
         for (let k = 0; k <= env.idx; k++) {
@@ -1739,42 +1064,34 @@
             node.ret = f.ret;
           }
         }
+        const prims = [];
         if (!nodes.length) {
-          ctx.fillStyle = p.muted; ctx.font = '15px sans-serif';
-          ctx.fillText('等待调用 fib(n)…', W / 2, 230);
-          return;
+          prims.push(Lb('wait', 450, 230, '等待调用 fib(n)…', { color: p.muted, size: 15 }));
+          prims.push(Lb('legend', 46, 452, '从左到右 = 调用发生的先后顺序；向下 = 递归更深一层；绿 = 已返回　青 = 计算中　橙圈 = 栈顶', { color: p.muted, size: 13, align: 'left' }));
+          return prims;
         }
-        // 父子连线
-        ctx.strokeStyle = p.line;
-        ctx.lineWidth = 2;
+        const nodePos = (node) => ({ x: 50 + node.order * 58, y: 90 + node.depth * 74 });
         for (const node of nodes) {
           if (node.parent) {
-            ctx.beginPath();
-            ctx.moveTo(50 + node.parent.order * 58, 90 + node.parent.depth * 74);
-            ctx.lineTo(50 + node.order * 58, 90 + node.depth * 74);
-            ctx.stroke();
+            const a = nodePos(node.parent), b = nodePos(node);
+            prims.push(Ln('fe' + node.order, a.x, a.y, b.x, b.y, { color: p.line, width: 2 }));
           }
         }
         const active = new Set(stack);
         for (const node of nodes) {
-          const x = 50 + node.order * 58;
-          const y = 90 + node.depth * 74;
+          const { x, y } = nodePos(node);
           let fill = p.accent;
           if (node.ret !== null && node.ret !== undefined) fill = p.success;
           if (active.has(node) && node.ret === null) fill = p.accent2;
-          if (stack.length && node === stack[stack.length - 1]) {
-            ctx.strokeStyle = p.warning;
-            ctx.lineWidth = 3;
-            ctx.beginPath();
-            ctx.arc(x, y, 27, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-          bubble(ctx, x, y, 22, node.k, fill);
+          prims.push(Cir('fn' + node.order, x, y, 22, fill, node.k));
           if (node.ret !== null && node.ret !== undefined) {
-            ctx.fillStyle = p.muted;
-            ctx.font = '700 12px sans-serif';
-            ctx.fillText('→ ' + node.ret, x, y + 38);
+            prims.push(Lb('fr' + node.order, x, y + 38, '→ ' + node.ret, { color: p.muted, size: 12, weight: 700, mono: true }));
           }
+        }
+        if (stack.length) {
+          const top = stack[stack.length - 1];
+          const { x, y } = nodePos(top);
+          prims.push(Ring('topring', x, y, 27, { color: p.warning }));
         }
         const last = env.frames[env.idx] || {};
         let note = '调用 fib(n)…';
@@ -1786,32 +1103,26 @@
           else if (last.line === window.ALGO_LINE_OF(currentItem.code, 'if k <= 2')) note = 'fib(' + kk + ')：判断是否到达递归出口 k ≤ 2';
           else if (last.line === window.ALGO_LINE_OF(currentItem.code, 'return 1')) note = 'k ≤ 2 → 到达出口，返回 1';
         }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 17px sans-serif';
-        ctx.fillText(note, 46, 24);
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('从左到右 = 调用发生的先后顺序；向下 = 递归更深一层；绿 = 已返回　青 = 计算中　橙圈 = 栈顶', 46, 452);
-        ctx.textAlign = 'center';
+        prims.push(Lb('note', 46, 24, note, { color: p.text, size: 17, weight: 600, align: 'left' }));
+        prims.push(Lb('legend', 46, 452, '从左到右 = 调用发生的先后顺序；向下 = 递归更深一层；绿 = 已返回　青 = 计算中　橙圈 = 栈顶', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
       }
     },
     /* 二叉树先序遍历 */
     treeWalk: {
       stats(item, env) {
         const order = (backLocals(env, 'order') || {}).order || [];
-        return [{ label: '已访问', value: order.length }, { label: 'order', value: order.length ? '[' + order.join(', ') + ']' : '[]' }, { label: '当前帧', value: env.idx + 1 }];
+        return [
+          { label: '已访问', value: order.length },
+          { label: 'order', value: order.length ? '[' + order.join(', ') + ']' : '[]' },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
         const tree = (nearestLocals(env, 'tree') || {}).tree || null;
         if (!tree || typeof tree !== 'object') {
-          ctx.fillStyle = p.muted; ctx.font = '15px sans-serif';
-          ctx.fillText('等待建树…', W / 2, 220);
-          return;
+          return [Lb('wait', 450, 220, '等待建树…', { color: p.muted, size: 15 })];
         }
         const order = (backLocals(env, 'order') || {}).order || [];
         const tLoc = backLocals(env, 't');
@@ -1826,65 +1137,51 @@
           layout(node.r, depth + 1);
         };
         layout(tree, 0);
+        const prims = [];
         const link = (node) => {
           if (!node || typeof node !== 'object') return;
           for (const child of [node.l, node.r]) {
             if (child && typeof child === 'object') {
-              ctx.strokeStyle = p.line;
-              ctx.lineWidth = 2;
-              ctx.beginPath();
-              ctx.moveTo(pos[node.v].x, pos[node.v].y + 24);
-              ctx.lineTo(pos[child.v].x, pos[child.v].y - 24);
-              ctx.stroke();
+              prims.push(Ln('te' + node.v + '-' + child.v, pos[node.v].x, pos[node.v].y + 24, pos[child.v].x, pos[child.v].y - 24, { color: p.line, width: 2 }));
               link(child);
             }
           }
         };
         link(tree);
-        const atLeft = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'walk(t["l"])');
-        const atRight = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'walk(t["r"])');
-        const atAppend = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'order.append(t["v"])');
-        const drawNode = (node) => {
+        const atLeft = atLine(env, 'walk(t["l"])');
+        const atRight = atLine(env, 'walk(t["r"])');
+        const atAppend = atLine(env, 'order.append(t["v"])');
+        const drawNd = (node) => {
           const pp = pos[node.v];
           const visited = order.includes(node.v);
           let fill = 'rgba(35, 137, 195, .16)';
-          if (visited) fill = p.success;
-          if (atAppend && curV === node.v) fill = p.warning;
-          const isCur = curV === node.v && !atAppend;
-          bubble(ctx, pp.x, pp.y, 24, node.v, fill, visited || (atAppend && curV === node.v) ? '#fff' : p.text);
-          if (isCur) {
-            ctx.strokeStyle = atLeft ? p.accent2 : (atRight ? p.accent2 : p.warning);
-            ctx.lineWidth = 3;
-            ctx.beginPath();
-            ctx.arc(pp.x, pp.y, 30, 0, Math.PI * 2);
-            ctx.stroke();
+          let light = false;
+          if (visited) { fill = p.success; light = true; }
+          if (atAppend && curV === node.v) { fill = p.warning; light = true; }
+          prims.push(Cir('tn' + node.v, pp.x, pp.y, 24, fill, node.v, { textColor: light ? '#fff' : p.text }));
+          if (curV === node.v && !atAppend) {
+            prims.push(Ring('tring', pp.x, pp.y, 30, { color: atLeft || atRight ? p.accent2 : p.warning }));
           }
         };
         const walkDraw = (node) => {
           if (!node || typeof node !== 'object') return;
-          drawNode(node);
+          drawNd(node);
           walkDraw(node.l);
           walkDraw(node.r);
         };
         walkDraw(tree);
-        ctx.fillStyle = p.muted;
-        ctx.font = '700 13px sans-serif';
-        ctx.fillText('order = [' + order.join(', ') + ']', W / 2, 390);
+        prims.push(Lb('orderlab', 450, 390, 'order = [' + order.join(', ') + ']', { color: p.muted, size: 13, weight: 700, mono: true }));
         let note = 'walk(tree) → 先访问根，再递归左右子树';
-        if (atAppend && curV !== null) note = '访问节点 ' + curV + ' → 记入 order';
+        if (atAppend && curV !== null && curV !== undefined) note = '访问节点 ' + curV + ' → 记入 order';
         else if (atLeft) note = '先递归左子树 walk(t["l"])';
         else if (atRight) note = '再递归右子树 walk(t["r"])';
         else if (tLoc && tLoc.t === null) note = 't 是 None → 空子树，直接返回';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 17px sans-serif';
-        ctx.fillText(note, 46, 424);
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('橙圈 = 当前所在节点　绿色 = 已访问　中序位置 = 节点横向排序', 46, 448);
-        ctx.textAlign = 'center';
+        prims.push(Lb('note', 46, 424, note, { color: p.text, size: 17, weight: 600, align: 'left' }));
+        prims.push(Lb('hint', 46, 448, '橙圈 = 当前所在节点　绿色 = 已访问　中序位置 = 节点横向排序', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
       }
     },
-    /* BFS / DFS 迷宫：同一渲染器，读 queue 或 stack */
+    /* BFS / DFS 迷宫 */
     mazeSearch: {
       stats(item, env) {
         const visited = (nearestLocals(env, 'visited') || {}).visited || [];
@@ -1897,16 +1194,11 @@
           { label: '当前帧', value: env.idx + 1 }
         ];
       },
-      draw(ctx, env) {
+      scene(env) {
         const p = themeColors();
-        const W = 900, H = 460;
-        ctx.clearRect(0, 0, W, H);
-        ctx.textAlign = 'center';
         const grid = (nearestLocals(env, 'grid') || {}).grid || null;
         if (!grid) {
-          ctx.fillStyle = p.muted; ctx.font = '15px sans-serif';
-          ctx.fillText('等待载入迷宫…', W / 2, 230);
-          return;
+          return [Lb('wait', 450, 230, '等待载入迷宫…', { color: p.muted, size: 15 })];
         }
         const visited = (nearestLocals(env, 'visited') || {}).visited || [];
         const q = (nearestLocals(env, 'queue') || {}).queue;
@@ -1920,11 +1212,12 @@
         const nxtLoc = backLocals(env, 'nxt');
         const rows = grid.length, cols = grid[0].length;
         const cs = Math.min(62, 720 / Math.max(rows, cols));
-        const gx = (W - cols * cs) / 2;
-        const gy = (H - rows * cs) / 2 - 6;
+        const gx = (900 - cols * cs) / 2;
+        const gy = (460 - rows * cs) / 2 - 6;
         const isFrontier = (r, c) => frontier.some((cell) => cell[0] === r && cell[1] === c);
         const isVisited = (r, c) => visited.some((cell) => cell[0] === r && cell[1] === c);
         const inPath = (r, c) => path && path.some((cell) => cell[0] === r && cell[1] === c);
+        const prims = [];
         for (let r = 0; r < rows; r++) {
           for (let c = 0; c < cols; c++) {
             const x = gx + c * cs, y = gy + r * cs;
@@ -1933,62 +1226,544 @@
             if (isVisited(r, c)) fill = 'rgba(35, 137, 195, .35)';
             if (inPath(r, c)) fill = p.success;
             if (isFrontier(r, c) && !inPath(r, c)) fill = 'rgba(33, 182, 168, .30)';
-            ctx.fillStyle = fill;
-            roundRect(ctx, x + 2, y + 2, cs - 4, cs - 4, 6);
-            ctx.fill();
-            if (cur && cur[0] === r && cur[1] === c && !inPath(r, c)) {
-              ctx.strokeStyle = p.warning;
-              ctx.lineWidth = 3;
-              ctx.stroke();
-            }
-            if (nxtLoc && nxtLoc.nxt && nxtLoc.nxt[0] === r && nxtLoc.nxt[1] === c) {
-              ctx.strokeStyle = p.accent2;
-              ctx.lineWidth = 2.5;
-              ctx.setLineDash([4, 3]);
-              ctx.stroke();
-              ctx.setLineDash([]);
-            }
-            if (r === 0 && c === 0) {
-              ctx.fillStyle = '#fff';
-              ctx.font = '700 16px sans-serif';
-              ctx.fillText('S', x + cs / 2, y + cs / 2 + 5);
-            }
-            if (r === rows - 1 && c === cols - 1) {
-              ctx.fillStyle = grid[r][c] === 1 ? '#fff' : p.text;
-              ctx.font = '700 16px sans-serif';
-              ctx.fillText('E', x + cs / 2, y + cs / 2 + 5);
-            }
+            const prim = R('mc' + r + '_' + c, x + 2, y + 2, cs - 4, cs - 4, fill, { r: 6 });
+            if (r === 0 && c === 0) prim.text = 'S';
+            if (r === rows - 1 && c === cols - 1) prim.text = 'E';
+            if (prim.text) { prim.textColor = '#fff'; prim.font = '700 16px sans-serif'; prim.textY = cs / 2 + 2; }
+            prims.push(prim);
           }
         }
-        const atPop = env.frame && (env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'queue.pop(0)') || env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'stack.pop()'));
-        const atAdd = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'visited.add(nxt)');
-        const atEnd = env.frame && env.frame.line === window.ALGO_LINE_OF(currentItem.code, 'if cur == end');
-        ctx.textAlign = 'left';
-        ctx.fillStyle = p.text;
-        ctx.font = '600 17px sans-serif';
+        if (cur && !inPath(cur[0], cur[1])) {
+          prims.push(Ring('curring', gx + cur[1] * cs + cs / 2, gy + cur[0] * cs + cs / 2, cs / 2 - 2, { color: p.warning }));
+        }
+        if (nxtLoc && nxtLoc.nxt) {
+          prims.push(Ring('nxtring', gx + nxtLoc.nxt[1] * cs + cs / 2, gy + nxtLoc.nxt[0] * cs + cs / 2, cs / 2 - 2, { color: p.accent2, width: 2.5, dashed: true }));
+        }
+        const atPop = atLine(env, 'queue.pop(0)') || atLine(env, 'stack.pop()');
+        const atAdd = atLine(env, 'visited.add(nxt)');
+        const atEnd = atLine(env, 'if cur == end');
         let note = '从 S 出发探索所有可走的格子';
         if (atPop && cur) note = '取出 ' + (q ? '队首' : '栈顶') + ' (' + cur[0] + ', ' + cur[1] + ')';
         else if (atEnd && cur) note = '检查是否到达终点 (' + cur[0] + ', ' + cur[1] + ')';
         else if (atAdd && nxtLoc && nxtLoc.nxt) note = '(' + nxtLoc.nxt[0] + ', ' + nxtLoc.nxt[1] + ') 没走过 → 标记已探索并加入' + (q ? '队尾' : '栈顶');
         else if (found && path) note = '找到终点！沿 prev 回溯并反转 → 最短路长 ' + path.length + ' 步';
         else if (found) note = '到达终点！';
-        ctx.fillText(note, 46, 26);
-        ctx.fillStyle = p.muted;
-        ctx.font = '13px sans-serif';
-        ctx.fillText('蓝 = 已探索　青 = ' + (q ? '队列中待处理' : '栈中待回溯') + '　橙框 = 当前取出　绿 = 最终路径　深灰 = 墙', 46, H - 16);
-        ctx.textAlign = 'center';
+        prims.push(Lb('note', 46, 26, note, { color: p.text, size: 17, weight: 600, align: 'left' }));
+        prims.push(Lb('legend', 46, 448, '蓝 = 已探索　青 = ' + (q ? '队列中待处理' : '栈中待回溯') + '　橙框 = 当前取出　绿 = 最终路径　深灰 = 墙', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
+      }
+    },
+    /* 顺序查找 */
+    linearSearch: {
+      stats(item, env) {
+        const iLoc = backLocals(env, 'i');
+        const tgt = (backLocals(env, 'target') || {}).target;
+        const found = atLine(env, 'return i');
+        return [
+          { label: '已比对', value: iLoc && typeof iLoc.i === 'number' ? iLoc.i + 1 : 0 },
+          { label: 'target', value: tgt === undefined ? '—' : String(tgt) },
+          { label: '结果', value: found && iLoc ? '下标 ' + iLoc.i : '查找中' },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
+      },
+      scene(env) {
+        const p = themeColors();
+        const arr = (nearestLocals(env, 'arr') || {}).arr || [];
+        const iLoc = backLocals(env, 'i');
+        const tgt = (backLocals(env, 'target') || {}).target;
+        const found = atLine(env, 'return i');
+        const n = arr.length;
+        const cw = 84, chh = 64, gap = 12;
+        const startX = (900 - (n * (cw + gap) - gap)) / 2;
+        const y = 220;
+        const prims = [];
+        prims.push(R('target', 320, 70, 260, 50, p.accent, { r: 12, text: 'target = ' + (tgt === undefined ? '…' : tgt), font: '700 20px sans-serif', textY: 32 }));
+        for (let k = 0; k < n; k++) {
+          let fill = 'rgba(35, 137, 195, .16)';
+          let light = false;
+          if (iLoc && typeof iLoc.i === 'number') {
+            if (found && k === iLoc.i) { fill = p.success; light = true; }
+            else if (k < iLoc.i) fill = 'rgba(115, 138, 165, .18)';
+            else if (k === iLoc.i && !found) { fill = p.warning; light = true; }
+          }
+          prims.push(R('lc' + k, startX + k * (cw + gap), y, cw, chh, fill, { text: arr[k], light, idx: k, idxColor: p.muted }));
+          if (iLoc && typeof iLoc.i === 'number' && k < iLoc.i && !(found && k === iLoc.i)) {
+            prims.push(Lb('x' + k, startX + k * (cw + gap) + cw - 12, y + 14, '✗', { color: p.muted, size: 15, weight: 700 }));
+          }
+        }
+        let note = 'for i in range(len(arr)) → 从头开始';
+        if (found) note = iLoc ? '找到 ' + tgt + '！位置 = 下标 ' + iLoc.i + '，返回 ' + iLoc.i : '';
+        else if (iLoc && typeof iLoc.i === 'number') note = '正在比对 arr[' + iLoc.i + '] = ' + (iLoc.i < n ? arr[iLoc.i] : '') + (iLoc.i < n && arr[iLoc.i] === tgt ? '，命中！' : '，不等于 ' + tgt + '，继续');
+        prims.push(Lb('note', 46, 330, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint1', 46, 356, '橙色 = 正在比对　灰色 ✗ = 已排除　绿色 = 命中', { color: p.muted, size: 13, align: 'left' }));
+        prims.push(Lb('hint2', 46, 380, '数据不需要有序，但最坏要找 n 次', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
+      }
+    },
+    /* 二分查找：L / M / R 指针滑动 */
+    binarySearch: {
+      stats(item, env) {
+        const lLoc = backLocals(env, 'left');
+        const rLoc = backLocals(env, 'right');
+        const mLoc = backLocals(env, 'mid');
+        return [
+          { label: '区间', value: lLoc ? '[' + lLoc.left + ', ' + (rLoc ? rLoc.right : '—') + ']' : '—' },
+          { label: 'mid', value: mLoc && 'mid' in mLoc ? String(mLoc.mid) : '—' },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
+      },
+      scene(env) {
+        const p = themeColors();
+        const arr = (nearestLocals(env, 'arr') || {}).arr || [];
+        const tgt = (backLocals(env, 'target') || {}).target;
+        const lLoc = backLocals(env, 'left');
+        const rLoc = backLocals(env, 'right');
+        const mLoc = backLocals(env, 'mid');
+        const n = arr.length;
+        const cw = 74, chh = 60, gap = 10;
+        const startX = (900 - (n * (cw + gap) - gap)) / 2;
+        const y = 230;
+        const prims = [];
+        prims.push(R('target', 320, 40, 260, 44, p.accent, { r: 12, text: 'target = ' + (tgt === undefined ? '…' : tgt), font: '700 19px sans-serif', textY: 29 }));
+        const left = lLoc ? lLoc.left : 0;
+        const right = rLoc ? rLoc.right : n - 1;
+        const mid = mLoc && 'mid' in mLoc ? mLoc.mid : null;
+        const found = atLine(env, 'return mid');
+        const px = (i) => startX + i * (cw + gap) + cw / 2;
+        for (let k = 0; k < n; k++) {
+          const inRange = k >= left && k <= right;
+          let fill = inRange ? 'rgba(35, 137, 195, .18)' : 'rgba(115, 138, 165, .14)';
+          let light = false;
+          if (found && k === mid) { fill = p.success; light = true; }
+          else if (k === mid && inRange) { fill = p.warning; light = true; }
+          prims.push(R('bc' + k, startX + k * (cw + gap), y, cw, chh, fill, {
+            text: arr[k], light, idx: k,
+            idxColor: inRange ? p.muted : 'rgba(115, 138, 165, .6)'
+          }));
+          if (!inRange) {
+            prims.push(Lb('bx' + k, startX + k * (cw + gap) + cw - 10, y + 12, '✗', { color: 'rgba(115, 138, 165, .55)', size: 14, weight: 700 }));
+          }
+        }
+        if (lLoc) {
+          if (left >= 0 && left < n) {
+            prims.push(Lb('Lp', px(left), y - 12, 'L', { color: p.accent2, size: 15, weight: 700 }));
+          }
+          if (right >= 0 && right < n) {
+            prims.push(Lb('Rp', px(right), y - 12, 'R', { color: p.accent2, size: 15, weight: 700 }));
+          }
+          if (mid !== null && mid >= 0 && mid < n) {
+            prims.push(Lb('Mp', px(mid), y + chh + 38, 'M', { color: p.warning, size: 15, weight: 700 }));
+            prims.push(Ln('mline', px(mid), y + chh + 26, px(mid), y + chh + 22, { color: p.warning, width: 2 }));
+          }
+          if (right >= left && left < n && right >= 0) {
+            prims.push(Ln('range', px(left) - cw / 2 + 6, y + chh + 10, px(right) + cw / 2 - 6, y + chh + 10, { color: p.accent2, width: 3 }));
+          }
+        }
+        let note = 'sorted(arr) → 排好序才能二分';
+        if (found) note = mid !== null ? '找到 ' + tgt + '！返回下标 ' + mid : '';
+        else if (mLoc && 'mid' in mLoc) {
+          const mv = mid >= 0 && mid < n ? arr[mid] : null;
+          if (mv === tgt) note = 'arr[' + mid + '] = ' + mv + ' = target，命中！';
+          else if (mv !== null && mv < tgt) note = 'arr[' + mid + '] = ' + mv + ' < ' + tgt + ' → 目标在右半边，left = mid + 1';
+          else if (mv !== null) note = 'arr[' + mid + '] = ' + mv + ' > ' + tgt + ' → 目标在左半边，right = mid - 1';
+        } else if (lLoc) note = 'while left <= right → 每轮取中间位置 mid = (left + right) // 2';
+        prims.push(Lb('note', 46, 348, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint1', 46, 374, '蓝色下划线 = 当前搜索区间　橙色 M = mid　灰色 ✗ = 已排除　绿色 = 命中', { color: p.muted, size: 13, align: 'left' }));
+        prims.push(Lb('hint2', 46, 398, '每次比较淘汰一半，1000 个数据最多 10 次', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
+      }
+    },
+    /* 选择排序 */
+    selectBars: {
+      stats(item, env) {
+        return [
+          { label: '比较', value: countLine(env, 'if arr[j] < arr[min_idx]') },
+          { label: '交换', value: countLine(env, 'arr[i], arr[min_idx]') },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
+      },
+      scene(env) {
+        const p = themeColors();
+        const loc = nearestLocals(env, 'arr') || {};
+        const arr = loc.arr || [];
+        const i = 'i' in loc ? loc.i : -1;
+        const minIdx = (nearestLocals(env, 'min_idx') || {}).min_idx !== undefined ? (nearestLocals(env, 'min_idx') || {}).min_idx : -1;
+        const jLoc = nearestLocals(env, 'j');
+        const j = jLoc ? jLoc.j : -1;
+        const atCompare = atLine(env, 'if arr[j] < arr[min_idx]');
+        const atSwap = atLine(env, 'arr[i], arr[min_idx]');
+        const n = arr.length;
+        const cw = Math.min(84, (900 - 140) / n - 10), ch = 60, gap = 10;
+        const startX = (900 - (n * (cw + gap) - gap)) / 2;
+        const y = 220;
+        const prims = [];
+        for (let k = 0; k < n; k++) {
+          let fill = 'rgba(35, 137, 195, .14)';
+          let light = false;
+          if (i >= 0 && k < i) { fill = p.success; light = true; }
+          if (atSwap && (k === i || k === minIdx)) { fill = p.danger; light = true; }
+          else if (k === minIdx) { fill = p.accent2; light = true; }
+          else if (atCompare && k === j) { fill = p.warning; light = true; }
+          if (k === i && fill === 'rgba(35, 137, 195, .14)') fill = 'rgba(35, 137, 195, .30)';
+          prims.push(R('sb' + k, startX + k * (cw + gap), y, cw, ch, fill, { text: arr[k], light, idx: k, idxColor: p.muted }));
+        }
+        if (minIdx >= 0) {
+          prims.push(Lb('minlab', startX + minIdx * (cw + gap) + cw / 2, y + ch + 34, 'min', { color: p.accent2, size: 14, weight: 700 }));
+        }
+        if (atSwap && i >= 0) {
+          prims.push(R('swapring', startX + i * (cw + gap), y - 8, cw, ch + 16, 'rgba(0,0,0,0)', { stroke: p.danger, lw: 2.5, dashed: true, r: 10 }));
+        }
+        let note = 'n = ' + n + '，第 ' + (i + 1) + ' 轮：从 [' + (i + 1) + '..' + (n - 1) + '] 中找最小值';
+        if (atCompare && j >= 0) note = 'arr[' + j + ']=' + (j < n ? arr[j] : '') + (minIdx >= 0 && j < n && arr[j] < arr[minIdx] ? ' < arr[' + minIdx + ']=' + arr[minIdx] + ' → 更新 min_idx=' + j : ' ≥ arr[' + (minIdx >= 0 ? minIdx : 0) + ']=' + (minIdx >= 0 ? arr[minIdx] : '') + ' → min 不变');
+        else if (atSwap) note = '本轮最小值 ' + (minIdx >= 0 ? arr[minIdx] : '') + ' 与 arr[' + i + '] 交换 → 位置 ' + i + ' 就绪';
+        prims.push(Lb('note', 46, 330, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint1', 46, 356, '绿色 = 已就位　青色 min = 当前最小　橙色 = 正在比较　红色 = 即将交换', { color: p.muted, size: 13, align: 'left' }));
+        prims.push(Lb('hint2', 46, 380, '每轮选出最小值放前面，交换次数最少（最多 n-1 次）', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
+      }
+    },
+    /* 插入排序：key 卡片滑入 */
+    insertBars: {
+      stats(item, env) {
+        return [
+          { label: '比较', value: countLine(env, 'while j >= 0') },
+          { label: '移动', value: countLine(env, 'arr[j + 1] = arr[j]') },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
+      },
+      scene(env) {
+        const p = themeColors();
+        const loc = nearestLocals(env, 'arr') || {};
+        const arr = loc.arr || [];
+        const i = 'i' in loc ? loc.i : -1;
+        const keyLoc = backLocals(env, 'key');
+        const key = keyLoc ? keyLoc.key : null;
+        const jLoc = nearestLocals(env, 'j');
+        const j = jLoc ? jLoc.j : -1;
+        const atShift = atLine(env, 'arr[j + 1] = arr[j]');
+        const atInsert = atLine(env, 'arr[j + 1] = key');
+        const atWhile = atLine(env, 'while j >= 0');
+        const keyStale = atLine(env, 'key = arr[i]');
+        const keyShown = key !== null && key !== undefined && !keyStale;
+        const n = arr.length;
+        const cw = Math.min(84, (900 - 140) / n - 10), ch = 60, gap = 10;
+        const startX = (900 - (n * (cw + gap) - gap)) / 2;
+        const y = 230;
+        const prims = [];
+        for (let k = 0; k < n; k++) {
+          let fill = 'rgba(35, 137, 195, .14)';
+          let light = false;
+          if (atInsert && k === j + 1) { fill = p.success; light = true; }
+          else if (i >= 0 && k < i) { fill = p.success; light = true; }
+          else if (atShift && k === j) { fill = p.warning; light = true; }
+          if (k === i && fill === 'rgba(35, 137, 195, .14)') fill = 'rgba(35, 137, 195, .30)';
+          prims.push(R('ic' + k, startX + k * (cw + gap), y, cw, ch, fill, { text: arr[k], light, idx: k, idxColor: p.muted }));
+        }
+        if (keyShown) {
+          prims.push(R('keycard', 370, 92, 160, 46, p.accent, { r: 12, text: 'key = ' + key, font: '700 19px sans-serif', textY: 29 }));
+          const slot = j + 1;
+          if (slot >= 0 && slot < n) {
+            const px = startX + slot * (cw + gap) + cw / 2;
+            prims.push(Ln('keyarrow', 450, 140, px, y - 12, { color: atInsert ? p.success : p.accent, width: 2, dashed: true }));
+            prims.push(Lb('slotlab', px, y - 20, '插入位置 [' + slot + ']', { color: atInsert ? p.success : p.accent, size: 13, weight: 700 }));
+          }
+        }
+        let note = 'n = ' + n;
+        if (atWhile && j >= 0) note = j >= 0 && j < n && arr[j] > key ? 'arr[' + j + ']=' + arr[j] + ' > key=' + key + ' → 需要继续后移' : (j >= 0 ? 'arr[' + j + ']=' + arr[j] + ' ≤ key → 停，插入到 [' + (j + 1) + ']' : 'j < 0 → key 插到最前面 [0]');
+        else if (atShift && j >= 0) note = 'arr[' + j + ']=' + (j < n ? arr[j] : '') + ' 后移到 [' + (j + 1) + ']，j 减 1 继续向前看';
+        else if (atInsert && j >= 0) note = 'key=' + key + ' 插入 [' + (j + 1) + ']，前 ' + (i + 1) + ' 个已有序';
+        else if (i >= 0) note = '新的一轮：key = arr[' + i + ']=' + (i < n ? arr[i] : '') + '，向前找插入位置';
+        prims.push(Lb('note', 46, 340, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint1', 46, 366, '绿色 = 已有序　橙色 = 正在后移　青色 = 本轮 key 的原始位置', { color: p.muted, size: 13, align: 'left' }));
+        prims.push(Lb('hint2', 46, 390, '像摸扑克牌：新牌与手里已排好的牌从右往左比较', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
+      }
+    },
+    /* 归并排序：三行 */
+    mergeViz: {
+      stats(item, env) {
+        const merged = (backLocals(env, 'merged') || {}).merged;
+        return [
+          { label: '比较', value: countLine(env, 'left[i] <= right[j]') },
+          { label: 'merged 长度', value: merged ? merged.length : 0 },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
+      },
+      scene(env) {
+        const p = themeColors();
+        const left = (backLocals(env, 'left') || {}).left || null;
+        const right = (backLocals(env, 'right') || {}).right || null;
+        const merged = (backLocals(env, 'merged') || {}).merged || null;
+        const iLoc = backLocals(env, 'i');
+        const jLoc = backLocals(env, 'j');
+        const atCmp = atLine(env, 'left[i] <= right[j]');
+        const atBase = atLine(env, 'if len(arr) <= 1');
+        const cw = 56, ch = 50, gap = 8;
+        const rowX = (cells) => (900 - (cells.length * (cw + gap) - gap)) / 2;
+        const prims = [];
+        const rowLabel = (t, y) => prims.push(Lb('rl' + y, 46, y + ch / 2 + 4, t, { color: p.muted, size: 14, weight: 600, align: 'left' }));
+        let note = '';
+        if (!left && !right) {
+          const arr = (nearestLocals(env, 'arr') || {}).arr || [];
+          const midLoc = backLocals(env, 'mid');
+          for (let k = 0; k < arr.length; k++) {
+            prims.push(R('mc' + k, rowX(arr) + k * (cw + gap), 200, cw, ch, 'rgba(35, 137, 195, .16)', { text: arr[k], idx: k, idxColor: p.muted }));
+          }
+          if (midLoc && 'mid' in midLoc && arr.length) {
+            const dx = rowX(arr) + midLoc.mid * (cw + gap) - gap / 2;
+            prims.push(Ln('split', dx, 190, dx, 260, { color: p.accent2, width: 2.5, dashed: true }));
+            prims.push(Lb('splitlab', dx, 278, 'mid=' + midLoc.mid + ' 拆分', { color: p.accent2, size: 13, weight: 600 }));
+            note = '拆成两半：[' + arr.slice(0, midLoc.mid).join(', ') + '] 和 [' + arr.slice(midLoc.mid).join(', ') + ']';
+          } else if (atBase) {
+            note = '长度 ≤ 1 → 直接返回（递归出口）';
+          } else {
+            note = '递归拆分中…';
+          }
+        } else {
+          const i = iLoc && 'i' in iLoc ? iLoc.i : -1;
+          const j = jLoc && 'j' in jLoc ? jLoc.j : -1;
+          rowLabel('left（已排好）', 120);
+          for (let k = 0; k < left.length; k++) {
+            prims.push(R('ml' + k, rowX(left) + k * (cw + gap), 120, cw, ch, atCmp && k === i ? p.warning : 'rgba(35, 137, 195, .16)', { text: left[k], light: atCmp && k === i }));
+          }
+          rowLabel('right（已排好）', 195);
+          for (let k = 0; k < right.length; k++) {
+            prims.push(R('mr' + k, rowX(right) + k * (cw + gap), 195, cw, ch, atCmp && k === j ? p.warning : 'rgba(33, 182, 168, .16)', { text: right[k], light: atCmp && k === j }));
+          }
+          rowLabel('merged（合并结果）', 290);
+          for (let k = 0; k < (merged || []).length; k++) {
+            prims.push(R('mm' + k, rowX(merged) + k * (cw + gap), 290, cw, ch, p.accent, { text: merged[k], light: true }));
+          }
+          if (merged) {
+            const nx = rowX(merged) + merged.length * (cw + gap) - gap / 2;
+            prims.push(Ln('nextslot', nx, 280, nx, 348, { color: p.muted, width: 2, dashed: true }));
+            prims.push(Lb('nextlab', nx, 366, '下一个', { color: p.muted, size: 12 }));
+          }
+          if (atCmp && i >= 0 && j >= 0) {
+            const lv = i < left.length ? left[i] : null;
+            const rv = j < right.length ? right[j] : null;
+            note = lv !== null && rv !== null ? 'left[' + i + ']=' + lv + (lv <= rv ? ' ≤ ' : ' > ') + 'right[' + j + ']=' + rv + (lv <= rv ? ' → 取左' : ' → 取右') : '';
+          } else if (merged && left && merged.length === left.length + right.length) {
+            note = '两边都取完了 → 本层合并完成，返回给上一层';
+          } else {
+            note = '把两边较小的队首依次追加到 merged';
+          }
+        }
+        prims.push(Lb('note', 46, 408, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint', 46, 434, '橙色 = 正在比较的队首　青色 = right 行　蓝色 = 已合并进结果', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
+      }
+    },
+    /* 快速排序：pivot + 左右桶 */
+    quickViz: {
+      stats(item, env) {
+        const l = (backLocals(env, 'left') || {}).left;
+        const r = (backLocals(env, 'right') || {}).right;
+        return [
+          { label: '比较', value: countLine(env, 'x < pivot') },
+          { label: '左桶', value: l ? l.length : 0 },
+          { label: '右桶', value: r ? r.length : 0 },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
+      },
+      scene(env) {
+        const p = themeColors();
+        const pivotLoc = backLocals(env, 'pivot');
+        const pivot = pivotLoc ? pivotLoc.pivot : null;
+        const left = (backLocals(env, 'left') || {}).left || null;
+        const right = (backLocals(env, 'right') || {}).right || null;
+        const xLoc = backLocals(env, 'x');
+        const atCmp = atLine(env, 'x < pivot');
+        const atBase = atLine(env, 'if len(arr) <= 1');
+        const cw = 56, ch = 50, gap = 8;
+        const rowX = (cells) => (900 - (cells.length * (cw + gap) - gap)) / 2;
+        const prims = [];
+        const rowLabel = (t, y) => prims.push(Lb('ql' + y, 46, y + ch / 2 + 4, t, { color: p.muted, size: 14, weight: 600, align: 'left' }));
+        let note = '';
+        if (pivot !== null && pivot !== undefined) {
+          prims.push(R('pivotchip', 350, 78, 200, 46, p.danger, { r: 12, text: 'pivot = ' + pivot, font: '700 19px sans-serif', textY: 29 }));
+        }
+        if (pivot === null || pivot === undefined) {
+          note = atBase ? '长度 ≤ 1 → 直接返回（递归出口）' : '递归处理中…';
+        } else {
+          const x = xLoc && 'x' in xLoc ? xLoc.x : null;
+          rowLabel('left（比 pivot 小）', 160);
+          for (let k = 0; k < (left || []).length; k++) {
+            prims.push(R('ql' + k, rowX(left) + k * (cw + gap), 160, cw, ch, 'rgba(35, 137, 195, .16)', { text: left[k] }));
+          }
+          rowLabel('right（≥ pivot）', 245);
+          for (let k = 0; k < (right || []).length; k++) {
+            prims.push(R('qr' + k, rowX(right) + k * (cw + gap), 245, cw, ch, 'rgba(33, 182, 168, .16)', { text: right[k] }));
+          }
+          if (atCmp && x !== null && x !== undefined) note = x < pivot ? x + ' < pivot(' + pivot + ') → 进左桶' : x + ' ≥ pivot(' + pivot + ') → 进右桶';
+          else if (left && right) {
+            const arr = (nearestLocals(env, 'arr') || {}).arr || [];
+            if (left.length + right.length === arr.length - 1) note = '分区完成 → demo(left) + [pivot] + demo(right) 分别递归';
+            else note = '遍历 arr[:-1]，逐个与基准比较后进桶';
+          }
+        }
+        prims.push(Lb('note', 46, 330, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint1', 46, 356, '基准取当前数组最后一个元素；两个桶各自再递归同样流程', { color: p.muted, size: 13, align: 'left' }));
+        prims.push(Lb('hint2', 46, 380, '每一层递归都把问题规模减小，直到长度 ≤ 1', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
       }
     }
   };
 
-  function drawPlaceholder(ctx, text) {
-    const p = themeColors();
-    ctx.clearRect(0, 0, 900, 460);
-    ctx.fillStyle = p.muted;
-    ctx.font = '15px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(text, 450, 230);
+  /* ============ 选中知识点 & 运行 ============ */
+  function selectItem(id) {
+    let found = null;
+    for (const cat of window.ALGO_CATEGORIES) {
+      for (const it of cat.items || []) if (it.id === id) { found = { item: it, cat }; break; }
+      if (found) break;
+    }
+    if (!found) return;
+    stopPlay();
+    currentItem = found.item;
+    markActiveNav(id);
+    $('itemTitle').textContent = found.item.name;
+    $('itemCat').textContent = found.cat.name;
+    $('itemDesc').textContent = found.item.desc || '';
+    ensureEditor(found.item);
+    buildInputs(found.item);
+    frames = []; frameIdx = 0;
+    updateStepBadge();
+    $('statChips').innerHTML = '';
+    $('errAlert').classList.add('hidden');
+    $('console').textContent = '（运行中…）';
+    scenePrev = []; sceneCur = [];
+    drawPlaceholder('正在运行 Python…');
+    runCurrent();
   }
+
+  async function runCurrent() {
+    if (!currentItem || !runtimeReady || running) return;
+    running = true;
+    stopPlay();
+    let data;
+    try {
+      data = collectData(currentItem);
+    } catch (e) {
+      showAlert(String(e.message || e));
+      running = false;
+      return;
+    }
+    showAlert(null);
+    const msg = await requestRun(currentItem.code, currentItem.entry, data);
+    running = false;
+    const con = $('console');
+    if (msg.error) {
+      showAlert(msg.error);
+      con.innerHTML = '<span class="err">运行出错：' + escapeHtml(msg.error) + '</span>';
+      frames = []; frameIdx = 0;
+      updateStepBadge();
+      drawPlaceholder('运行出错，请检查输入');
+      return;
+    }
+    showAlert(null);
+    frames = msg.frames || [];
+    frameIdx = 0;
+    con.textContent = '';
+    (msg.prints || []).forEach((line) => { con.textContent += line + '\n'; });
+    con.innerHTML += '<span class="ok">返回值：' + escapeHtml(JSON.stringify(msg.result)) + '</span>';
+    con.innerHTML += '\n共 ' + frames.length + ' 帧（代码执行 ' + frames.length + ' 步）';
+    updateStepBadge();
+    renderFrame();
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  }
+  function showAlert(text) {
+    const el = $('errAlert');
+    if (!text) { el.classList.add('hidden'); el.textContent = ''; return; }
+    el.textContent = '⚠ ' + text;
+    el.classList.remove('hidden');
+  }
+
+  /* ============ 帧播放 ============ */
+  function updateStepBadge() {
+    $('stepBadge').textContent = '帧 ' + frameIdx + ' / ' + frames.length;
+    $('prevBtn').disabled = frames.length === 0 || frameIdx <= 0;
+    $('nextBtn').disabled = frames.length === 0 || frameIdx >= frames.length - 1;
+    $('playBtn').disabled = frames.length === 0;
+    $('resetBtn').disabled = frames.length === 0;
+  }
+  function renderFrame() {
+    if (!canvasCtx || !currentItem) return;
+    const renderer = RENDERERS[currentItem.renderer];
+    if (!renderer || !renderer.scene) return;
+    const env = { frame: frames[frameIdx] || null, frames, idx: frameIdx };
+    scenePrev = sceneCur;
+    let prims;
+    try {
+      prims = renderer.scene(env) || [];
+    } catch (err) {
+      prims = [Lb('err', 450, 230, '渲染出错：' + (err && err.message ? err.message : err), { color: '#df5d68', size: 15 })];
+    }
+    sceneCur = prims;
+    // 统计
+    let stats = [];
+    try {
+      stats = renderer.stats ? renderer.stats(currentItem, env) : [{ label: '当前帧', value: env.idx + 1 }];
+    } catch (err) { stats = []; }
+    const host = $('statChips');
+    host.innerHTML = '';
+    stats.forEach((s) => {
+      const chip = document.createElement('span');
+      chip.className = 'stat-chip';
+      chip.innerHTML = s.label + ' <b>' + escapeHtml(String(s.value)) + '</b>';
+      host.appendChild(chip);
+    });
+    highlightCodeLine(env.frame ? env.frame.line : null);
+    updateStepBadge();
+    startAnim();
+  }
+  function stepForward() {
+    if (frameIdx >= frames.length - 1) { stopPlay(); return; }
+    frameIdx++;
+    renderFrame();
+    if (frameIdx >= frames.length - 1) stopPlay();
+  }
+  function stepBack() {
+    if (frameIdx <= 0) return;
+    stopPlay();
+    frameIdx--;
+    renderFrame();
+  }
+  function startPlay() {
+    if (frames.length === 0 || playing) return;
+    if (frameIdx >= frames.length - 1) frameIdx = 0;
+    playing = true;
+    $('playBtn').textContent = '⏸ 暂停';
+    playTimer = setInterval(stepForward, 640 / speed);
+  }
+  function stopPlay() {
+    playing = false;
+    if (playTimer) { clearInterval(playTimer); playTimer = null; }
+    const pb = $('playBtn');
+    if (pb) pb.textContent = '▶ 播放';
+  }
+
+  /* ============ 控制条事件 ============ */
+  $('resetBtn').addEventListener('click', () => { stopPlay(); frameIdx = 0; renderFrame(); });
+  $('prevBtn').addEventListener('click', stepBack);
+  $('nextBtn').addEventListener('click', () => { stopPlay(); stepForward(); });
+  $('playBtn').addEventListener('click', () => { playing ? stopPlay() : startPlay(); });
+  $('runBtn').addEventListener('click', runCurrent);
+  $('speedSeg').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-speed]');
+    if (!btn) return;
+    speed = Number(btn.dataset.speed) || 1;
+    document.querySelectorAll('#speedSeg button').forEach((b) => b.classList.toggle('active', b === btn));
+    if (playing) { stopPlay(); startPlay(); }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.key === 'ArrowLeft') stepBack();
+    else if (e.key === 'ArrowRight') { stopPlay(); stepForward(); }
+    else if (e.key === ' ') { e.preventDefault(); playing ? stopPlay() : startPlay(); }
+  });
 
   /* ============ 例程输入 ============ */
   function parseField(field, raw) {
@@ -2040,150 +1815,6 @@
     });
     return item.makeData(values);
   }
-
-  /* ============ 选中知识点 & 运行 ============ */
-  function selectItem(id) {
-    let found = null;
-    for (const cat of window.ALGO_CATEGORIES) {
-      for (const it of cat.items || []) if (it.id === id) { found = { item: it, cat }; break; }
-      if (found) break;
-    }
-    if (!found) return;
-    stopPlay();
-    currentItem = found.item;
-    markActiveNav(id);
-    $('itemTitle').textContent = found.item.name;
-    $('itemCat').textContent = found.cat.name;
-    $('itemDesc').textContent = found.item.desc || '';
-    ensureEditor(found.item);
-    buildInputs(found.item);
-    frames = []; frameIdx = 0;
-    updateStepBadge();
-    $('statChips').innerHTML = '';
-    $('errAlert').classList.add('hidden');
-    $('console').textContent = '（运行中…）';
-    if (canvasCtx) drawPlaceholder(canvasCtx, '正在运行 Python…');
-    runCurrent();
-  }
-
-  async function runCurrent() {
-    if (!currentItem || !runtimeReady || running) return;
-    running = true;
-    stopPlay();
-    let data;
-    try {
-      data = collectData(currentItem);
-    } catch (e) {
-      showAlert(String(e.message || e));
-      running = false;
-      return;
-    }
-    showAlert(null);
-    const msg = await requestRun(currentItem.code, currentItem.entry, data);
-    running = false;
-    const con = $('console');
-    if (msg.error) {
-      showAlert(msg.error);
-      con.innerHTML = '<span class="err">运行出错：' + escapeHtml(msg.error) + '</span>';
-      frames = []; frameIdx = 0;
-      updateStepBadge();
-      if (canvasCtx) drawPlaceholder(canvasCtx, '运行出错，请检查输入');
-      return;
-    }
-    showAlert(null);
-    frames = msg.frames || [];
-    frameIdx = 0;
-    con.textContent = '';
-    (msg.prints || []).forEach((line) => { con.textContent += line + '\n'; });
-    con.innerHTML += '<span class="ok">返回值：' + escapeHtml(JSON.stringify(msg.result)) + '</span>';
-    con.innerHTML += '\n共 ' + frames.length + ' 帧（代码执行 ' + frames.length + ' 步）';
-    updateStepBadge();
-    renderFrame();
-  }
-
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  }
-  function showAlert(text) {
-    const el = $('errAlert');
-    if (!text) { el.classList.add('hidden'); el.textContent = ''; return; }
-    el.textContent = '⚠ ' + text;
-    el.classList.remove('hidden');
-  }
-
-  /* ============ 帧播放 ============ */
-  function updateStepBadge() {
-    $('stepBadge').textContent = '帧 ' + frameIdx + ' / ' + frames.length;
-    $('prevBtn').disabled = frames.length === 0 || frameIdx <= 0;
-    $('nextBtn').disabled = frames.length === 0 || frameIdx >= frames.length - 1;
-    $('playBtn').disabled = frames.length === 0;
-    $('resetBtn').disabled = frames.length === 0;
-  }
-  function renderFrame() {
-    if (!canvasCtx || !currentItem) return;
-    const renderer = RENDERERS[currentItem.renderer];
-    if (!renderer) return;
-    const env = { frame: frames[frameIdx] || null, frames, idx: frameIdx };
-    renderer.draw(canvasCtx, env);
-    // 统计
-    const stats = renderer.stats ? renderer.stats(currentItem, env) : [{ label: '当前帧', value: env.idx + 1 }];
-    const host = $('statChips');
-    host.innerHTML = '';
-    stats.forEach((s) => {
-      const chip = document.createElement('span');
-      chip.className = 'stat-chip';
-      chip.innerHTML = s.label + ' <b>' + escapeHtml(String(s.value)) + '</b>';
-      host.appendChild(chip);
-    });
-    // 代码行高亮
-    highlightCodeLine(env.frame ? env.frame.line : null);
-    updateStepBadge();
-  }
-  function stepForward() {
-    if (frameIdx >= frames.length - 1) { stopPlay(); return; }
-    frameIdx++;
-    renderFrame();
-    if (frameIdx >= frames.length - 1) stopPlay();
-  }
-  function stepBack() {
-    if (frameIdx <= 0) return;
-    stopPlay();
-    frameIdx--;
-    renderFrame();
-  }
-  function startPlay() {
-    if (frames.length === 0 || playing) return;
-    if (frameIdx >= frames.length - 1) frameIdx = 0;
-    playing = true;
-    $('playBtn').textContent = '⏸ 暂停';
-    playTimer = setInterval(stepForward, 640 / speed);
-  }
-  function stopPlay() {
-    playing = false;
-    if (playTimer) { clearInterval(playTimer); playTimer = null; }
-    const pb = $('playBtn');
-    if (pb) pb.textContent = '▶ 播放';
-  }
-
-  /* ============ 控制条事件 ============ */
-  $('resetBtn').addEventListener('click', () => { stopPlay(); frameIdx = 0; renderFrame(); });
-  $('prevBtn').addEventListener('click', stepBack);
-  $('nextBtn').addEventListener('click', () => { stopPlay(); stepForward(); });
-  $('playBtn').addEventListener('click', () => { playing ? stopPlay() : startPlay(); });
-  $('runBtn').addEventListener('click', runCurrent);
-  $('speedSeg').addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-speed]');
-    if (!btn) return;
-    speed = Number(btn.dataset.speed) || 1;
-    document.querySelectorAll('#speedSeg button').forEach((b) => b.classList.toggle('active', b === btn));
-    if (playing) { stopPlay(); startPlay(); }
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-    if (e.key === 'ArrowLeft') stepBack();
-    else if (e.key === 'ArrowRight') { stopPlay(); stepForward(); }
-    else if (e.key === ' ') { e.preventDefault(); playing ? stopPlay() : startPlay(); }
-  });
 
   /* ============ 启动 ============ */
   applyTheme();
