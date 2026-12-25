@@ -151,8 +151,10 @@
     #codeEditorHost { flex: 1; min-height: 400px; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--code-border, var(--line)); }
     #codeEditorHost .cm-editor { height: 100%; }
     .cm-line.cur-step { background: var(--soft-accent-2); box-shadow: inset 3px 0 0 var(--accent); }
-    #vizPanel { display: flex; flex-direction: column; }
-    #vizCanvasWrap { flex: 1; display: flex; align-items: center; justify-content: center; background: var(--surface-2); border-radius: var(--radius-sm); border: 1px solid var(--line); overflow: hidden; }
+    #vizPanel { display: flex; flex-direction: column; min-width: 0; }
+    #vizCanvasWrap { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; background: var(--surface-2); border-radius: var(--radius-sm); border: 1px solid var(--line); overflow: hidden; }
+    #vizCanvasWrap.virtual { display: block; overflow: auto; }
+    #vizCanvasWrap.virtual #vizCanvas { max-width: none; margin: 0 auto; }
     #vizCanvas { display: block; width: 100%; height: auto; }
 
     .bottom-grid { display: grid; grid-template-columns: 7fr 5fr; gap: 12px; margin-top: 12px; }
