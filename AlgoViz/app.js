@@ -1236,7 +1236,7 @@
         const atWrapH = atLine(env, 'head = (head + 1) % cap');
         const atFull = atLine(env, 'if size < cap');
         const cap = buf.length;
-        const cx = 450, cy = 250, r0 = Math.min(160, 130 + cap * 4);
+        const cx = 450, cy = 240, r0 = Math.min(160, 130 + cap * 4);
         const prims = [];
         const pos = (i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / cap; return { x: cx + r0 * Math.cos(a), y: cy + r0 * Math.sin(a) }; };
         const grew = prevBuf && buf.length === prevBuf.length;
@@ -1252,13 +1252,16 @@
           if (atRead && i === head) { fill = 'rgba(220, 80, 80, .18)'; stroke = '#dc5050'; }
           prims.push(Cir('rc' + i, pt.x, pt.y, Math.max(22, Math.min(30, 620 / cap / 2 + 14)), fill, buf[i] === null || buf[i] === undefined ? '' : String(buf[i]), { stroke, lw: i === head || i === tail ? 2.5 : 1.5, textColor: p.text, font: '700 18px Consolas, monospace' }));
         }
-        // head / tail 外侧指针标签
+        // head / tail 指针标签画在格子内侧（朝圆心），沿切向两侧分开，永不超出圆周
+        const unitIn = (pt) => ({ x: (cx - pt.x) / r0, y: (cy - pt.y) / r0 });
+        const unitTan = (pt) => ({ x: -(cy - pt.y) / r0, y: (cx - pt.x) / r0 });
         const ph = pos(head), pt2 = pos(tail);
-        const sameSlot = head === tail;
-        prims.push(Lb('headTag', ph.x + (ph.x - cx) / r0 * 66 - (sameSlot ? 38 : 0), ph.y + (ph.y - cy) / r0 * 44, 'head ▸', { color: p.accent2, size: 14, weight: 700 }));
-        prims.push(Ln('headArr', ph.x + (ph.x - cx) / r0 * 44 - (sameSlot ? 30 : 0), ph.y + (ph.y - cy) / r0 * 32, ph.x + (ph.x - cx) / r0 * 14 - (sameSlot ? 12 : 0), ph.y + (ph.y - cy) / r0 * 14, { color: p.accent2, width: 2 }));
-        prims.push(Lb('tailTag', pt2.x + (pt2.x - cx) / r0 * 66 + (sameSlot ? 38 : 0), pt2.y + (pt2.y - cy) / r0 * 44 + 16, 'tail ▸', { color: p.warning, size: 14, weight: 700 }));
-        prims.push(Ln('tailArr', pt2.x + (pt2.x - cx) / r0 * 44 + (sameSlot ? 30 : 0), pt2.y + (pt2.y - cy) / r0 * 32, pt2.x + (pt2.x - cx) / r0 * 14 + (sameSlot ? 12 : 0), pt2.y + (pt2.y - cy) / r0 * 14, { color: p.warning, width: 2 }));
+        const hi = { x: ph.x + unitIn(ph).x * 30 + unitTan(ph).x * -42, y: ph.y + unitIn(ph).y * 30 + unitTan(ph).y * -42 };
+        const ti = { x: pt2.x + unitIn(pt2).x * 30 + unitTan(pt2).x * 42, y: pt2.y + unitIn(pt2).y * 30 + unitTan(pt2).y * 42 };
+        prims.push(Lb('headTag', hi.x, hi.y, 'head ▸', { color: p.accent2, size: 14, weight: 700 }));
+        prims.push(Ln('headArr', hi.x, hi.y, ph.x + unitIn(ph).x * 34, ph.y + unitIn(ph).y * 34, { color: p.accent2, width: 2 }));
+        prims.push(Lb('tailTag', ti.x, ti.y, 'tail ▸', { color: p.warning, size: 14, weight: 700 }));
+        prims.push(Ln('tailArr', ti.x, ti.y, pt2.x + unitIn(pt2).x * 34, pt2.y + unitIn(pt2).y * 34, { color: p.warning, width: 2 }));
         // 中心信息
         prims.push(Lb('ctr', cx, cy - 14, size + ' / ' + cap, { color: p.text, size: 22, weight: 700 }));
         prims.push(Lb('ctr2', cx, cy + 16, 'head=' + head + '　tail=' + tail, { color: p.muted, size: 14 }));
@@ -1275,6 +1278,284 @@
         else if (op === '读取') note = '尝试读取';
         prims.push(Lb('note', 46, 66, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
         prims.push(Lb('hint1', 450, 452, '青色格 = head 待读　橙框 = tail 待写　红 = 正在读取；写满回绕后新数据写到开头空位', { color: p.muted, size: 13, align: 'center' }));
+        return prims;
+      }
+    },
+    /* ============ 竞赛进阶 ============ */
+    /* LCS：dp 表格逐格填写 + 回溯路径 */
+    lcsViz: {
+      stats(item, env) {
+        const loc = nearestLocals(env, 'dp') || {};
+        const dp = loc.dp || null;
+        const res = (nearestLocals(env, 'res') || {}).res || null;
+        return [
+          { label: 'LCS 长度', value: dp ? String(dp[dp.length - 1][dp[0].length - 1]) : '—' },
+          { label: '回溯收集', value: res ? res.join('') : '—' },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
+      },
+      scene(env) {
+        const p = themeColors();
+        const loc = nearestLocals(env, 'dp') || {};
+        const dp = loc.dp || null;
+        if (!dp || !dp.length) return [Lb('wait', 450, 230, '等待创建 dp 表…', { color: p.muted, size: 15 })];
+        const a = loc.a || '', b = loc.b || '';
+        const i = (loc.i !== undefined ? loc.i : -1), j = (loc.j !== undefined ? loc.j : -1);
+        const res = (nearestLocals(env, 'res') || {}).res || null;
+        const atDiag = atLine(env, 'dp[i][j] = dp[i - 1][j - 1] + 1');
+        const atMax = atLine(env, 'dp[i][j] = max(dp[i - 1][j], dp[i][j - 1])');
+        const atBack = atLine(env, 'res.append(a[i - 1])');
+        const atUp = atLine(env, 'i -= 1');
+        const atLeft = atLine(env, 'j -= 1');
+        const backPhase = atBack || atUp || atLeft || (res !== null && i >= 0 && i <= a.length);
+        const n = dp.length - 1, m = dp[0].length - 1;
+        const cw = Math.min(62, Math.floor(740 / (m + 1))), ch = Math.min(50, Math.floor(290 / (n + 1)));
+        const x0 = Math.round((900 - ((m + 1) * cw + 34)) / 2) + 34, y0 = 110;
+        const prims = [];
+        prims.push(R('corner', x0 - 34, y0, 30, ch, 'rgba(115, 125, 147, .12)', { r: 6, text: '', font: '700 14px Consolas, monospace' }));
+        for (let jj = 0; jj <= m; jj++) {
+          prims.push(R('ch' + jj, x0 + jj * cw, y0, cw, ch, 'rgba(115, 125, 147, .12)', { r: 6, text: jj === 0 ? '∅' : String(b[jj - 1]), textColor: p.muted, font: '700 15px Consolas, monospace' }));
+        }
+        for (let ii = 0; ii <= n; ii++) {
+          const y = y0 + (ii + 1) * ch;
+          prims.push(R('rh' + ii, x0 - 34, y, 30, ch, 'rgba(115, 125, 147, .12)', { r: 6, text: ii === 0 ? '∅' : String(a[ii - 1]), textColor: p.muted, font: '700 15px Consolas, monospace' }));
+          for (let jj = 0; jj <= m; jj++) {
+            const x = x0 + jj * cw;
+            let fill = dp[ii][jj] > 0 ? 'rgba(33, 182, 168, .10)' : 'rgba(35, 137, 195, .06)';
+            let stroke = null, lw = 1.2;
+            const isCur = ii === i && jj === j;
+            if (backPhase && isCur) { fill = 'rgba(29, 155, 115, .22)'; stroke = p.success; lw = 2.5; }
+            else if (!backPhase && isCur) { fill = 'rgba(213, 139, 37, .20)'; stroke = p.warning; lw = 2.5; }
+            else if (atDiag && ii === i - 1 && jj === j - 1) { fill = 'rgba(33, 182, 168, .26)'; stroke = p.accent2; lw = 2; }
+            else if (atMax && ii === i - 1 && jj === j) { fill = 'rgba(33, 182, 168, .26)'; stroke = p.accent2; lw = 2; }
+            else if (atMax && ii === i && jj === j - 1) { fill = 'rgba(33, 182, 168, .26)'; stroke = p.accent2; lw = 2; }
+            prims.push(R('c' + ii + '_' + jj, x, y, cw, ch, fill, { r: 6, stroke, lw, text: String(dp[ii][jj]), textColor: dp[ii][jj] > 0 || isCur ? p.text : p.muted, font: '700 16px Consolas, monospace' }));
+          }
+        }
+        let note = 'dp 表：dp[i][j] = a 前 ' + (i >= 0 ? i : 0) + ' 个与 b 前 ' + (j >= 0 ? j : 0) + ' 个的 LCS 长度';
+        if (atDiag) note = 'a[' + (i - 1) + '] = b[' + (j - 1) + '] → 斜对角 +1';
+        else if (atMax) note = '字符不同 → 取 上方 与 左方 的较大值';
+        else if (atBack) note = '字符相等 → 收集 ' + (i > 0 ? a[i - 1] : '') + '，斜向左上走';
+        else if (atUp) note = '回溯：向上走一步';
+        else if (atLeft) note = '回溯：向左走一步';
+        else if (res !== null && (i <= 0 || j <= 0)) note = '回溯完成：LCS = ' + res.slice().reverse().join('');
+        else if (res !== null) note = '回溯中：已收集 ' + res.length + ' 个字符，走到边界即结束';
+        prims.push(Lb('note', 46, 66, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint1', 46, 94, '橙 = 当前填写格　青 = 取值来源格　绿 = 回溯路径；青色格 = 已填好的值', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
+      }
+    },
+    /* 0/1 背包：物品×容量 dp 表格 */
+    knapViz: {
+      stats(item, env) {
+        const loc = nearestLocals(env, 'dp') || {};
+        const dp = loc.dp || null;
+        return [
+          { label: '最优价值', value: dp ? String(dp[dp.length - 1][dp[0].length - 1]) : '—' },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
+      },
+      scene(env) {
+        const p = themeColors();
+        const loc = nearestLocals(env, 'dp') || {};
+        const dp = loc.dp || null;
+        if (!dp || !dp.length) return [Lb('wait', 450, 230, '等待创建 dp 表…', { color: p.muted, size: 15 })];
+        const weights = loc.weights || [], values = loc.values || [];
+        const i = (loc.i !== undefined ? loc.i : -1), w = (loc.w !== undefined ? loc.w : -1);
+        const atKeep = atLine(env, 'dp[i][w] = dp[i - 1][w]');
+        const atTake = atLine(env, 'take = dp[i - 1][w - weights[i - 1]] + values[i - 1]');
+        const atSet = atLine(env, 'dp[i][w] = take');
+        const n = dp.length - 1, cap = dp[0].length - 1;
+        const cw = Math.min(56, Math.floor(760 / (cap + 1))), ch = Math.min(56, Math.floor(280 / (n + 1)));
+        const x0 = Math.round((900 - ((cap + 1) * cw + 64)) / 2) + 64, y0 = 110;
+        const prims = [];
+        prims.push(R('corner', x0 - 64, y0, 60, ch, 'rgba(115, 125, 147, .12)', { r: 6, text: '物品', textColor: p.muted, font: '700 13px Consolas, monospace' }));
+        for (let ww = 0; ww <= cap; ww++) {
+          prims.push(R('ch' + ww, x0 + ww * cw, y0, cw, ch, 'rgba(115, 125, 147, .12)', { r: 6, text: String(ww), textColor: p.muted, font: '700 15px Consolas, monospace' }));
+        }
+        prims.push(Lb('collab', x0 + (cap + 1) * cw / 2, y0 - 14, '背包容量 →', { color: p.muted, size: 13 }));
+        for (let ii = 0; ii <= n; ii++) {
+          const y = y0 + (ii + 1) * ch;
+          const label = ii === 0 ? '∅' : 'w' + weights[ii - 1] + ' v' + values[ii - 1];
+          const rowCur = ii === i;
+          prims.push(R('rh' + ii, x0 - 64, y, 60, ch, rowCur ? 'rgba(213, 139, 37, .12)' : 'rgba(115, 125, 147, .12)', { r: 6, text: label, textColor: rowCur ? p.warning : p.muted, font: '700 13px Consolas, monospace' }));
+          for (let ww = 0; ww <= cap; ww++) {
+            const x = x0 + ww * cw;
+            let fill = dp[ii][ww] > 0 ? 'rgba(33, 182, 168, .10)' : 'rgba(35, 137, 195, .06)';
+            let stroke = null, lw = 1.2;
+            const isCur = ii === i && ww === w;
+            if (isCur) { fill = 'rgba(213, 139, 37, .20)'; stroke = p.warning; lw = 2.5; }
+            else if (atKeep && ii === i - 1 && ww === w) { fill = 'rgba(33, 182, 168, .26)'; stroke = p.accent2; lw = 2; }
+            else if (atTake && ii === i - 1 && ww === w - (weights[i - 1] || 0)) { fill = 'rgba(33, 182, 168, .26)'; stroke = p.accent2; lw = 2; }
+            prims.push(R('c' + ii + '_' + ww, x, y, cw, ch, fill, { r: 6, stroke, lw, text: String(dp[ii][ww]), textColor: dp[ii][ww] > 0 || isCur ? p.text : p.muted, font: '700 15px Consolas, monospace' }));
+          }
+        }
+        let note = 'dp[i][w]：前 i 件物品、容量 w 的最大价值';
+        if (atKeep) note = '不选第 ' + i + ' 件 → 直接继承上一行';
+        else if (atTake) note = '尝试选第 ' + i + ' 件（重 ' + (weights[i - 1] || '?') + ' 价 ' + (values[i - 1] || '?') + '）→ 看剩余容量 w-' + (weights[i - 1] || '?');
+        else if (atSet) note = '选了更划算 → dp[i][w] 更新为 take';
+        else if (i > 0) note = '第 ' + i + ' 行：逐个容量填写';
+        prims.push(Lb('note', 46, 66, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint1', 46, 94, '橙 = 当前格　青 = 取值来源格（上一行）', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
+      }
+    },
+    /* Kadane：柱状数组 + cur/best 双卡 */
+    kadaneViz: {
+      stats(item, env) {
+        const loc = nearestLocals(env, 'best') || {};
+        return [
+          { label: 'cur', value: loc.cur !== undefined ? String(loc.cur) : '—' },
+          { label: 'best', value: loc.best !== undefined ? String(loc.best) : '—' },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
+      },
+      scene(env) {
+        const p = themeColors();
+        const loc = nearestLocals(env, 'best') || {};
+        const nums = loc.nums || null;
+        if (!nums) return [Lb('wait', 450, 230, '等待读取数列…', { color: p.muted, size: 15 })];
+        const best = (loc.best !== undefined ? loc.best : null), cur = (loc.cur !== undefined ? loc.cur : null);
+        const k = (loc.k !== undefined ? loc.k : -1), x = (loc.x !== undefined ? loc.x : null);
+        const prevLoc = prevLocals(env, 'best') || {};
+        const prevCur = (prevLoc.cur !== undefined ? prevLoc.cur : null);
+        const atCur = atLine(env, 'cur = max(x, cur + x)');
+        const atBest = atLine(env, 'best = max(best, cur)');
+        const n = nums.length;
+        const lr = fitRow(n, 120, 16, 74, 40);
+        const cw = lr.w, startX = lr.startX, baseY = 250, H = 90;
+        const maxAbs = Math.max(...nums.map((v) => Math.abs(v)), 1);
+        const prims = [];
+        for (let ii = 0; ii < n; ii++) {
+          const x2 = startX + ii * (cw + 16);
+          const v = nums[ii];
+          const h = Math.max(14, Math.abs(v) / maxAbs * H);
+          const neg = v < 0;
+          let fill = neg ? 'rgba(220, 80, 80, .16)' : 'rgba(35, 137, 195, .16)';
+          let stroke = null;
+          const visited = k >= 0 && ii <= k;
+          if (visited) fill = neg ? 'rgba(220, 80, 80, .28)' : 'rgba(35, 137, 195, .30)';
+          if (ii === k) { stroke = p.warning; }
+          const yTop = neg ? baseY + 6 : baseY - h;
+          prims.push(R('bar' + ii, x2, yTop, cw, h, fill, { r: 5, stroke, lw: 2.5, text: String(v), textColor: ii === k ? p.text : p.muted, font: '700 14px Consolas, monospace' }));
+        }
+        prims.push(Ln('axis', startX - 14, baseY, startX + n * (cw + 16), baseY, { color: p.line, width: 1.5 }));
+        // cur / best 卡
+        const cardY = 330;
+        const curDecide = cur !== null && x !== null && cur === x;
+        prims.push(R('curCard', 250, cardY, 160, 64, 'rgba(213, 139, 37, .12)', { r: 10, text: 'cur = ' + (cur !== null ? cur : '…'), textColor: p.warning, font: '700 22px Consolas, monospace', textY: 40 }));
+        prims.push(Lb('curLab', 330, cardY - 14, '以当前位置结尾', { color: p.muted, size: 13 }));
+        prims.push(R('bestCard', 490, cardY, 160, 64, 'rgba(29, 155, 115, .12)', { r: 10, text: 'best = ' + (best !== null ? best : '…'), textColor: p.success, font: '700 22px Consolas, monospace', textY: 40 }));
+        prims.push(Lb('bestLab', 570, cardY - 14, '历史最大', { color: p.muted, size: 13 }));
+        let note = 'best = cur = ' + nums[0] + '，从第 2 个元素开始扫描';
+        if (atCur) note = 'cur = max(' + x + ', ' + (prevCur !== null ? prevCur : '?') + ' + ' + x + ')：接上 or 重新开始？';
+        else if (atBest) note = curDecide ? 'cur == x → 前面的和是负收益，从 ' + x + ' 重新开始' : 'cur = ' + cur + ' → 接上前面的子数组' + (best !== null && cur > best ? '，刷新 best' : '');
+        else if (k >= 0 && k < n - 1) note = '已扫到 nums[' + k + ']';
+        prims.push(Lb('note', 46, 66, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint1', 46, 94, '橙框 = 当前元素　cur 一旦变负，后面从新元素重新开始（负收益不如单开）', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
+      }
+    },
+    /* KMP：next 表构建 + 双指针匹配 */
+    kmpViz: {
+      stats(item, env) {
+        const loc = nearestLocals(env, 'nxt') || {};
+        const nxt = loc.nxt || null;
+        const hits = (nearestLocals(env, 'hits') || {}).hits || null;
+        return [
+          { label: 'next 表', value: nxt ? '[' + nxt.join(',') + ']' : '—' },
+          { label: '命中位置', value: hits ? (hits.length ? hits.join(',') : '无') : '—' },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
+      },
+      scene(env) {
+        const p = themeColors();
+        const loc = nearestLocals(env, 'nxt') || {};
+        const nxt = loc.nxt || null;
+        if (!nxt) return [Lb('wait', 450, 230, '等待开始…', { color: p.muted, size: 15 })];
+        const s = (nearestLocals(env, 's') || {}).s || '';
+        const pstr = loc.p || (nearestLocals(env, 's') || {}).p || '';
+        const inMatch = 'j' in loc;
+        const i = (loc.i !== undefined ? loc.i : -1);
+        const k = (loc.k !== undefined ? loc.k : -1);
+        const j = (loc.j !== undefined ? loc.j : -1);
+        const hits = (nearestLocals(env, 'hits') || {}).hits || [];
+        const atBuild = atLine(env, 'nxt[i] = k');
+        const atJumpB = atLine(env, 'k = nxt[k - 1]');
+        const atJumpM = atLine(env, 'j = nxt[j - 1]');
+        const atHit = atLine(env, 'hits.append(i - len(p) + 1)');
+        const cw = Math.min(52, Math.floor(760 / Math.max(s.length, pstr.length)));
+        const prims = [];
+        const drawChars = (chars, y, key, hl) => {
+          const totalW = chars.length * cw;
+          const sx = (900 - totalW) / 2;
+          for (let ii = 0; ii < chars.length; ii++) {
+            let fill = 'rgba(35, 137, 195, .10)', stroke = null, lw = 1.2, textColor = p.text;
+            if (hl && hl(ii)) { fill = hl(ii).fill; stroke = hl(ii).stroke; lw = 2.5; textColor = p.text; }
+            prims.push(R(key + ii, sx + ii * cw, y, cw, 46, fill, { r: 6, stroke, lw, text: chars[ii], textColor, font: '700 18px Consolas, monospace' }));
+          }
+          return sx;
+        };
+        if (!inMatch) {
+          // 建表阶段
+          prims.push(Lb('phlab', 450, 130, '模式串 p（构建 next 表）', { color: p.muted, size: 14 }));
+          const sx = drawChars(pstr.split(''), 148, 'pc', (ii) => {
+            if (ii === i) return { fill: 'rgba(213, 139, 37, .20)', stroke: p.warning };
+            if (ii === k && k > 0) return { fill: 'rgba(33, 182, 168, .20)', stroke: p.accent2 };
+            return null;
+          });
+          if (i >= 1) {
+            prims.push(Lb('iTag', sx + i * cw + cw / 2, 96, 'i ▾', { color: p.warning, size: 13, weight: 700 }));
+            prims.push(Ln('iArr', sx + i * cw + cw / 2, 104, sx + i * cw + cw / 2, 146, { color: p.warning, width: 2 }));
+          }
+          if (k >= 1) {
+            prims.push(Lb('kTag', sx + k * cw + cw / 2, 196, '▴ k（前缀指针）', { color: p.accent2, size: 13, weight: 700 }));
+            prims.push(Ln('kArr', sx + k * cw + cw / 2, 188, sx + k * cw + cw / 2, 168, { color: p.accent2, width: 2 }));
+          }
+          prims.push(Lb('nxlab', 450, 268, 'next 表（最长相等前后缀）', { color: p.muted, size: 14 }));
+          for (let ii = 0; ii < nxt.length; ii++) {
+            const filled = ii < i || atBuild;
+            prims.push(R('nx' + ii, sx + ii * cw, 286, cw, 42, ii === i && atBuild ? 'rgba(213, 139, 37, .20)' : (filled ? 'rgba(33, 182, 168, .10)' : 'rgba(35, 137, 195, .06)'), { r: 6, text: ii < i || atBuild ? String(nxt[ii]) : '', textColor: p.text, font: '700 16px Consolas, monospace' }));
+          }
+          let note = '构建 next 表：k 指向前缀末尾，i 指向后缀末尾';
+          if (atJumpB) note = 'p[i] ≠ p[k] → k 沿 next 回退（继承已匹配的前后缀）';
+          else if (atBuild) note = 'next[' + i + '] = ' + nxt[i] + '：前 ' + (i + 1) + ' 个字符的最长相等前后缀';
+          prims.push(Lb('note', 46, 66, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+          prims.push(Lb('hint1', 46, 94, '橙 = i（后缀）　青 = k（前缀）；字符相等则 k+1，失配则 k 沿 next 跳', { color: p.muted, size: 13, align: 'left' }));
+        } else {
+          // 匹配阶段
+          prims.push(Lb('slab', 450, 108, '主串 s', { color: p.muted, size: 14 }));
+          const sx = drawChars(s.split(''), 130, 'sc', (ii) => {
+            if (ii === i) return { fill: 'rgba(213, 139, 37, .20)', stroke: p.warning };
+            if (hits.length && ii >= hits[hits.length - 1] && ii <= i) return { fill: 'rgba(29, 155, 115, .18)', stroke: p.success };
+            return null;
+          });
+          const off = Math.max(0, i - Math.max(j, 0));
+          prims.push(Lb('plab', 450, 218, '模式串 p（对齐在 s[' + off + '] 起）', { color: p.muted, size: 14 }));
+          drawChars(pstr.split(''), 240, 'pm', (ii) => {
+            if (j > 0 && ii < j) return { fill: 'rgba(29, 155, 115, .20)', stroke: p.success };
+            if (ii === j) return { fill: 'rgba(213, 139, 37, .20)', stroke: p.warning };
+            return null;
+          });
+          const pmx = (900 - pstr.length * cw) / 2;
+          prims.push(Ln('align', pmx, 232, pmx + pstr.length * cw, 232, { color: p.line, width: 1 }));
+          // j 指针
+          if (j >= 0) {
+            prims.push(Lb('jTag', pmx + j * cw + cw / 2, 290, 'j ▴', { color: p.warning, size: 13, weight: 700 }));
+            prims.push(Ln('jArr', pmx + j * cw + cw / 2, 282, pmx + j * cw + cw / 2, 264, { color: p.warning, width: 2 }));
+          }
+          // next 表（底部静态）
+          prims.push(Lb('nxlab', 450, 330, 'next 表', { color: p.muted, size: 13 }));
+          for (let ii = 0; ii < nxt.length; ii++) {
+            prims.push(R('nx' + ii, pmx + ii * cw, 348, cw, 38, 'rgba(33, 182, 168, .08)', { r: 5, text: String(nxt[ii]), textColor: p.text, font: '700 14px Consolas, monospace' }));
+          }
+          let note = '匹配阶段：i 永不回退，失配时 j 沿 next 回退';
+          if (atHit) note = 'j == len(p) → 在位置 ' + (hits[hits.length - 1]) + ' 命中！j 回退继续找';
+          else if (atJumpM) note = 's[' + i + '] ≠ p[' + j + '] → j 沿 next 回退到 ' + (j > 0 ? nxt[j - 1] : 0) + '（i 不动）';
+          else if (j > 0) note = '已匹配 ' + j + ' 个字符，继续比较';
+          prims.push(Lb('note', 46, 66, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+          prims.push(Lb('hint1', 46, 94, '绿 = 已匹配段　橙 = 当前比较位；next 表让模式串"自己跳"，主串指针 i 从不回退', { color: p.muted, size: 13, align: 'left' }));
+        }
         return prims;
       }
     },

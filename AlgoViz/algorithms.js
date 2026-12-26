@@ -555,7 +555,111 @@ def demo(nums):
       ], expandNote: null
     },
     {
-      id: 'contest', name: '竞赛进阶', icon: '🏆', contest: true, items: [], expandNote: '信息学竞赛方向，内容建设中'
+      id: 'contest', name: '竞赛进阶', icon: '🏆', contest: true,
+      items: [
+        {
+          id: 'lcs', name: '最长公共子序列 LCS', entry: 'demo', renderer: 'lcsViz',
+          desc: 'DP 逐格填表：字符相等取斜对角 +1，否则取左/上的较大值，最后回溯找出 LCS',
+          code: `def demo(a, b):
+    # LCS：dp[i][j] = a 前 i 个与 b 前 j 个的 LCS 长度
+    n, m = len(a), len(b)
+    dp = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            if a[i - 1] == b[j - 1]:
+                dp[i][j] = dp[i - 1][j - 1] + 1
+            else:
+                dp[i][j] = max(dp[i - 1][j], dp[i][j - 1])
+    # 回溯找出一个 LCS
+    res = []
+    i, j = n, m
+    while i > 0 and j > 0:
+        if a[i - 1] == b[j - 1]:
+            res.append(a[i - 1])
+            i -= 1
+            j -= 1
+        elif dp[i - 1][j] >= dp[i][j - 1]:
+            i -= 1
+        else:
+            j -= 1
+    res.reverse()
+    return "".join(res)`,
+          fields: [
+            { key: 'a', label: '字符串 a', type: 'text', value: 'ABCBDAB' },
+            { key: 'b', label: '字符串 b', type: 'text', value: 'BDCABA' }
+          ],
+          makeData(v) { return { __args__: [v.a, v.b] }; }
+        },
+        {
+          id: 'knap01', name: '0/1 背包', entry: 'demo', renderer: 'knapViz',
+          desc: 'DP 逐格填表：每件物品“不选”继承上一行，“选”看剩余容量，取较大值',
+          code: `def demo(weights, values, cap):
+    # 0/1 背包：dp[i][w] = 前 i 件物品、容量 w 的最大价值
+    n = len(weights)
+    dp = [[0] * (cap + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        for w in range(cap + 1):
+            dp[i][w] = dp[i - 1][w]
+            if w >= weights[i - 1]:
+                take = dp[i - 1][w - weights[i - 1]] + values[i - 1]
+                if take > dp[i][w]:
+                    dp[i][w] = take
+    return dp[n][cap]`,
+          fields: [
+            { key: 'weights', label: '物品重量', type: 'numlist', value: '2, 3, 4, 5', minLen: 1, maxLen: 8 },
+            { key: 'values', label: '物品价值', type: 'numlist', value: '3, 4, 5, 6', minLen: 1, maxLen: 8 },
+            { key: 'cap', label: '背包容量', type: 'number', value: '8' }
+          ],
+          makeData(v) { return { __args__: [v.weights, v.values, v.cap] }; }
+        },
+        {
+          id: 'kadane', name: 'Kadane 最大子数组', entry: 'demo', renderer: 'kadaneViz',
+          desc: '一维扫一遍：cur 要么接上前面的，要么从当前元素重新开始，best 记录历史最大',
+          code: `def demo(nums):
+    # Kadane：cur = 以当前位置结尾的最大子数组和
+    best = cur = nums[0]
+    for k in range(1, len(nums)):
+        x = nums[k]
+        cur = max(x, cur + x)
+        best = max(best, cur)
+    return best`,
+          fields: [
+            { key: 'nums', label: '数列（可含负数）', type: 'numlist', value: '-2, 1, -3, 4, -1, 2, 1, -5, 4', minLen: 2, maxLen: 12 }
+          ],
+          makeData(v) { return v.nums; }
+        },
+        {
+          id: 'kmp', name: 'KMP 字符串匹配', entry: 'demo', renderer: 'kmpViz',
+          desc: '先建 next 表（最长相等前后缀），匹配时失配沿 next 回退、主串指针永不回退',
+          code: `def demo(s, p):
+    # KMP：next[i] = p[0..i] 的最长相等前后缀长度
+    nxt = [0] * len(p)
+    k = 0
+    for i in range(1, len(p)):
+        while k > 0 and p[i] != p[k]:
+            k = nxt[k - 1]
+        if p[i] == p[k]:
+            k += 1
+        nxt[i] = k
+    # 匹配：失配时 j 沿 next 回退，i 永不回退
+    j = 0
+    hits = []
+    for i in range(len(s)):
+        while j > 0 and s[i] != p[j]:
+            j = nxt[j - 1]
+        if s[i] == p[j]:
+            j += 1
+        if j == len(p):
+            hits.append(i - len(p) + 1)
+            j = nxt[j - 1]
+    return hits`,
+          fields: [
+            { key: 's', label: '主串 s', type: 'text', value: 'ABABABABCABAB' },
+            { key: 'p', label: '模式串 p', type: 'text', value: 'ABABC' }
+          ],
+          makeData(v) { return { __args__: [v.s, v.p] }; }
+        }
+      ], expandNote: '信息学竞赛方向，内容建设中'
     }
   ];
 
