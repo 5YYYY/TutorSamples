@@ -384,6 +384,80 @@
           makeData(v) { return v.ops; }
         },
         {
+          id: 'dll', name: '双向链表', entry: 'demo', renderer: 'dllViz',
+          desc: '节点带 prev 和 next：正走反走都行，删除直接改 prev 指针',
+          code: `def demo(ops):
+    # 双向链表：节点有 prev 和 next 两个指针
+    head = None
+    for op, v in ops:
+        if op == "头插":
+            node = {"val": v, "prev": None, "next": head}
+            if head is not None:
+                head["prev"] = node
+            head = node
+        elif op == "尾插":
+            if head is None:
+                head = {"val": v, "prev": None, "next": None}
+            else:
+                cur = head
+                while cur["next"] is not None:
+                    cur = cur["next"]
+                cur["next"] = {"val": v, "prev": cur, "next": None}
+        elif op == "查找":
+            cur = head
+            while cur is not None and cur["val"] != v:
+                cur = cur["next"]
+        elif op == "反遍":
+            if head is not None:
+                cur = head
+                while cur["next"] is not None:
+                    cur = cur["next"]
+                while cur is not None:
+                    cur = cur["prev"]
+        elif op == "删除":
+            cur = head
+            while cur is not None and cur["val"] != v:
+                cur = cur["next"]
+            if cur is not None:
+                if cur["prev"] is None:
+                    head = cur["next"]
+                else:
+                    cur["prev"]["next"] = cur["next"]
+                if cur["next"] is not None:
+                    cur["next"]["prev"] = cur["prev"]
+    return head`,
+          fields: [
+            { key: 'ops', label: '操作序列（头插/尾插/查找/反遍/删除 + 值）', type: 'oplist', value: '头插 3, 头插 7, 尾插 4, 尾插 9, 查找 4, 反遍, 删除 7, 查找 5', minLen: 1, maxLen: 12 }
+          ],
+          makeData(v) { return v.ops; }
+        },
+        {
+          id: 'ringbuf', name: '环形缓存', entry: 'demo', renderer: 'ringViz',
+          desc: '固定容量数组 + head/tail 指针，% cap 取模回绕，满了拒绝写入',
+          code: `def demo(ops, cap):
+    # 环形缓存：head 读指针，tail 写指针，% cap 回绕
+    buf = [None] * cap
+    head, tail, size = 0, 0, 0
+    results = []
+    for op, v in ops:
+        if op == "写入":
+            if size < cap:
+                buf[tail] = v
+                tail = (tail + 1) % cap
+                size += 1
+        elif op == "读取":
+            if size > 0:
+                results.append(buf[head])
+                head = (head + 1) % cap
+                size -= 1
+    return results`,
+          fields: [
+            { key: 'cap', label: '容量 cap', type: 'number', value: '8' },
+            { key: 'ops', label: '操作序列（写入 + 值 / 读取）', type: 'oplist', value: '写入 1, 写入 2, 写入 3, 读取, 读取, 写入 4, 写入 5, 写入 6, 写入 7, 读取, 写入 8, 写入 9', minLen: 1, maxLen: 20 }
+          ],
+          makeData(v) { return { __args__: [v.ops, v.cap] }; }
+        },
+        {
           id: 'heap', name: '堆', entry: 'demo', renderer: 'heapViz',
           desc: 'heapq 最小堆：堆顶永远最小，入堆上浮、出堆下沉',
           code: `import heapq
