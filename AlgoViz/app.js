@@ -1236,7 +1236,7 @@
         const atWrapH = atLine(env, 'head = (head + 1) % cap');
         const atFull = atLine(env, 'if size < cap');
         const cap = buf.length;
-        const cx = 450, cy = 265, r0 = Math.min(170, 130 + cap * 2);
+        const cx = 450, cy = 250, r0 = Math.min(160, 130 + cap * 4);
         const prims = [];
         const pos = (i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / cap; return { x: cx + r0 * Math.cos(a), y: cy + r0 * Math.sin(a) }; };
         const grew = prevBuf && buf.length === prevBuf.length;
@@ -1273,8 +1273,8 @@
         else if (atFull && size >= cap) note = 'size = cap，缓存已满，本次写入被跳过';
         else if (op === '写入') note = '尝试写入' + (v !== null ? ' ' + v : '');
         else if (op === '读取') note = '尝试读取';
-        prims.push(Lb('note', 46, 110, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
-        prims.push(Lb('hint1', 46, 140, '青色格 = head 待读　橙框 = tail 待写　红 = 正在读取；写满回绕后新数据写到开头空位', { color: p.muted, size: 13, align: 'left' }));
+        prims.push(Lb('note', 46, 66, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint1', 450, 452, '青色格 = head 待读　橙框 = tail 待写　红 = 正在读取；写满回绕后新数据写到开头空位', { color: p.muted, size: 13, align: 'center' }));
         return prims;
       }
     },
