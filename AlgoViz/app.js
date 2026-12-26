@@ -1013,36 +1013,63 @@
     /* 链表：节点 + next 箭头 */
     linkViz: {
       stats(item, env) {
-        const head = (nearestLocals(env, 'head') || {}).head || null;
+        const loc = nearestLocals(env, 'head') || {};
+        const head = loc.head || null;
         let cnt = 0, cur = head;
-        while (cur && typeof cur === 'object' && 'val' in cur && cnt < 8) { cnt++; cur = cur.next; }
-        return [{ label: '节点数', value: cnt }, { label: '当前帧', value: env.idx + 1 }];
+        while (cur && typeof cur === 'object' && 'val' in cur && cnt < 12) { cnt++; cur = cur.next; }
+        const op = loc.op || null, v = (loc.v !== undefined ? loc.v : null);
+        return [
+          { label: '节点数', value: cnt },
+          { label: '当前操作', value: op ? op + (v !== null ? ' ' + v : '') : '—' },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
       },
       scene(env) {
         const p = themeColors();
-        const head = (nearestLocals(env, 'head') || {}).head || null;
-        const prevHead = (prevLocals(env, 'head') || {}).head || null;
-        const atIns = atLine(env, 'head = {"val"');
-        const v = env.frame && env.frame.locals && 'v' in env.frame.locals ? env.frame.locals.v : null;
-        const vals = [];
-        let node = head, guard = 0;
-        while (node && typeof node === 'object' && 'val' in node && guard < 8) { vals.push(node.val); node = node.next; guard++; }
-        const prevVals = [];
-        node = prevHead; guard = 0;
-        while (node && typeof node === 'object' && 'val' in node && guard < 8) { prevVals.push(node.val); node = node.next; guard++; }
+        const loc = nearestLocals(env, 'head') || {};
+        const prevLoc = prevLocals(env, 'head') || {};
+        const head = loc.head || null, prevHead = prevLoc.head || null;
+        const op = loc.op || null, v = (loc.v !== undefined ? loc.v : null);
+        const curNode = (loc.cur && typeof loc.cur === 'object' && 'val' in loc.cur) ? loc.cur : null;
+        const prevNode = (loc.prev && typeof loc.prev === 'object' && 'val' in loc.prev) ? loc.prev : null;
+        const atInsHead = atLine(env, 'head = {"val"');
+        const atWalk = atLine(env, 'cur = cur["next"]');
+        const atTail = atLine(env, 'cur["next"] = {"val"');
+        const atDelHead = atLine(env, 'head = cur["next"]');
+        const atDelMid = atLine(env, 'prev["next"] = cur["next"]');
+        const atDel = atDelHead || atDelMid;
+        const chain = (start, guardMax) => { const out = []; let n = start, g = 0; while (n && typeof n === 'object' && 'val' in n && g < guardMax) { out.push(n.val); n = n.next; g++; } return out; };
+        const vals = chain(head, 12);
+        const prevVals = chain(prevHead, 12);
         const prims = [];
         prims.push(Lb('headlab', 70, 178, 'head', { color: p.muted, size: 14, weight: 600 }));
-        if (!vals.length) {
+        if (!vals.length && !prevVals.length) {
           prims.push(Lb('empty', 500, 240, 'head = None（空链表）', { color: p.muted, size: 15 }));
         }
-        const lr = fitRow(Math.max(vals.length, 1), 140, Math.max(18, Math.min(46, 46 * (8 / Math.max(vals.length, 1)))), 106, 56);
-        const nodeW = lr.w, nodeH = 54, gap = Math.max(18, Math.min(46, 46 * (8 / Math.max(vals.length, 1)))), startX = lr.startX, y = 210;
+        const nDraw = Math.max(vals.length, prevVals.length, 1);
+        const lr = fitRow(nDraw, 140, Math.max(18, Math.min(46, 46 * (10 / Math.max(nDraw, 1)))), 106, 56);
+        const nodeW = lr.w, nodeH = 54, gap = Math.max(18, Math.min(46, 46 * (10 / Math.max(nDraw, 1)))), startX = lr.startX, y = 240;
         const pw = Math.max(18, nodeW - 78);
+        const posOf = (i) => startX + i * (nodeW + gap);
+        // 新节点：头插=第0个；尾插挂接=最后一个
+        const grew = vals.length > prevVals.length;
+        const isNewIdx = grew ? (atInsHead ? 0 : vals.length - 1) : -1;
+        // cur 定位：在当前链上按值找第一个匹配
+        let curIdx = -1;
+        if (curNode && !atDel) { curIdx = vals.indexOf(curNode.val); }
+        // prev 定位
+        let prevIdx = -1;
+        if (prevNode) { prevIdx = vals.indexOf(prevNode.val); }
+        // 幽灵节点（删除改接帧）：被删节点已不在新链，画在原位置即将淡出
+        let ghostIdx = -1, ghostVal = null;
+        if (atDel && curNode) { ghostIdx = prevVals.indexOf(curNode.val); ghostVal = curNode.val; }
         for (let k = 0; k < vals.length; k++) {
-          const x = startX + k * (nodeW + gap);
-          const isNew = !prevVals.length || (vals.length > prevVals.length && k === 0);
-          prims.push(R('ln' + k, x, y, nodeW, nodeH, isNew ? 'rgba(29, 155, 115, .18)' : 'rgba(35, 137, 195, .10)', {
-            stroke: isNew ? p.success : p.accent, lw: 2, text: vals[k],
+          const x = posOf(k);
+          const isNew = k === isNewIdx;
+          const isCur = k === curIdx && curNode;
+          const isPrev = k === prevIdx && prevNode;
+          prims.push(R('ln' + k, x, y, nodeW, nodeH, isNew ? 'rgba(29, 155, 115, .18)' : (isCur ? 'rgba(245, 159, 0, .16)' : 'rgba(35, 137, 195, .10)'), {
+            stroke: isNew ? p.success : (isCur ? p.warning : p.accent), lw: isCur ? 2.5 : 2, text: vals[k],
             textColor: p.text, font: cellFont(nodeW), textY: nodeH / 2 + 8
           }));
           prims.push(R('lp' + k, x + nodeW - pw - 8, y + 8, pw, nodeH - 16, 'rgba(35, 137, 195, .06)', { r: 6, text: '●', textColor: p.accent2, font: '700 12px Consolas, monospace', textY: nodeH / 2 - 2 }));
@@ -1050,14 +1077,37 @@
             prims.push(Ln('la' + k, x + nodeW, y + nodeH / 2, x + nodeW + gap - 10, y + nodeH / 2, { color: p.accent2, width: 2 }));
           }
         }
+        if (ghostIdx >= 0) {
+          const x = posOf(ghostIdx);
+          prims.push(R('ghost', x, y, nodeW, nodeH, 'rgba(220, 80, 80, .14)', { stroke: '#dc5050', lw: 2, text: ghostVal, textColor: '#dc5050', font: cellFont(nodeW), textY: nodeH / 2 + 8 }));
+        }
+        // cur / prev 指针标签（位置随节点滑动）
+        if (curIdx >= 0) {
+          const cx = posOf(curIdx) + nodeW / 2;
+          prims.push(Lb('curTag', cx, y - 62, 'cur ▾', { color: p.warning, size: 14, weight: 700 }));
+          prims.push(Ln('curArr', cx, y - 44, cx, y - 6, { color: p.warning, width: 2 }));
+        }
+        if (prevIdx >= 0) {
+          const px2 = posOf(prevIdx) + nodeW / 2;
+          prims.push(Lb('prevTag', px2, y + nodeH + 26, '▴ prev', { color: p.accent2, size: 14, weight: 700 }));
+          prims.push(Ln('prevArr', px2, y + nodeH + 8, px2, y + nodeH + 22, { color: p.accent2, width: 2 }));
+        }
         if (vals.length) {
-          prims.push(Lb('taillab', startX + (vals.length - 1) * (nodeW + gap) + nodeW / 2 + 20, y - 16, 'next = None（表尾）', { color: p.muted, size: 14, weight: 600 }));
+          prims.push(Lb('taillab', posOf(vals.length - 1) + nodeW / 2 + 20, y + nodeH + 26, 'next = None（表尾）', { color: p.muted, size: 14, weight: 600 }));
           prims.push(Ln('headarrow', 88, 186, 88, y - 14, { color: p.accent, width: 2 }));
         }
         const chainText = vals.length ? 'head → ' + vals.join(' → ') + ' → None' : 'head = None';
-        prims.push(Lb('note', 46, 110, atIns && v !== null && v !== undefined ? '新节点 {"val": ' + v + ', "next": 原head} → 头插' : chainText, { color: p.text, size: 18, weight: 600, align: 'left' }));
-        prims.push(Lb('hint1', 46, 136, '每个节点存一个值和 next 指针；头插 = 新节点接管原来的 head', { color: p.muted, size: 13, align: 'left' }));
-        prims.push(Lb('hint2', 46, 158, '绿色 = 刚插入的节点（新表头）', { color: p.muted, size: 13, align: 'left' }));
+        let note = chainText;
+        if (op === '头插' && atInsHead && v !== null) note = '新节点 {"val": ' + v + ', "next": 原head} → 头插';
+        else if (op === '尾插' && atWalk) note = 'cur 沿 next 走到表尾…';
+        else if (op === '尾插' && atTail && v !== null) note = '表尾接上新节点 ' + v;
+        else if (op === '查找' && atWalk && v !== null) note = 'cur 逐个比对，找 val = ' + v;
+        else if (op === '查找' && curNode && curNode.val === v) note = '找到 ' + v + '，cur 停在这里';
+        else if (op === '删除' && atWalk && v !== null) note = 'prev 跟在 cur 后面，找 val = ' + v;
+        else if (atDel) note = 'prev.next 越过 ' + ghostVal + '，节点摘除';
+        else if (op === '查找' && curNode === null && v !== null) note = '走到 None，链表中没有 ' + v;
+        prims.push(Lb('note', 46, 110, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint1', 46, 140, '绿 = 新节点　橙 = cur 指针　红框 = 即将摘除；头插接管 head，尾插走到表尾，删除靠 prev 改接', { color: p.muted, size: 13, align: 'left' }));
         return prims;
       }
     },
@@ -1955,6 +2005,18 @@
       if (field.minLen && nums.length < field.minLen) throw new Error(field.label + ' 至少 ' + field.minLen + ' 个元素');
       if (field.maxLen && nums.length > field.maxLen) throw new Error(field.label + ' 至多 ' + field.maxLen + ' 元素');
       return nums;
+    }
+    if (field.type === 'oplist') {
+      const parts = String(raw).split(/[,，;；\n]+/).map((s) => s.trim()).filter(Boolean);
+      const ALIAS = { 头插: '头插', 头: '头插', 尾插: '尾插', 尾: '尾插', 查找: '查找', 查: '查找', 搜索: '查找', 删除: '删除', 删: '删除', 移除: '删除' };
+      const ops = parts.map((seg) => {
+        const m = seg.match(/^([\u4e00-\u9fa5]+)\s*[:：]?\s*(-?\d+)$/);
+        if (!m || !(m[1] in ALIAS)) throw new Error(field.label + ' 每项形如“头插 3 / 尾插 5 / 查找 7 / 删除 3”');
+        return [ALIAS[m[1]], Number(m[2])];
+      });
+      if (field.minLen && ops.length < field.minLen) throw new Error(field.label + ' 至少 ' + field.minLen + ' 个操作');
+      if (field.maxLen && ops.length > field.maxLen) throw new Error(field.label + ' 至多 ' + field.maxLen + ' 个操作');
+      return ops;
     }
     if (field.type === 'grid') {
       const rows = String(raw).split(/[;；\n]+/).map((s) => s.trim()).filter(Boolean)

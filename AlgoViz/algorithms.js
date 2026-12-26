@@ -349,17 +349,39 @@
         },
         {
           id: 'linklist', name: '链表', entry: 'demo', renderer: 'linkViz',
-          desc: '节点 + next 指针：头插法一步步把链子接起来',
-          code: `def demo(vals):
-    # 链表：头插法建表
+          desc: '节点 + next 指针：头插、尾插、查找、删除全流程，看 cur/prev 指针怎么走',
+          code: `def demo(ops):
+    # 链表：节点 + next 指针
     head = None
-    for v in vals:
-        head = {"val": v, "next": head}
+    for op, v in ops:
+        if op == "头插":
+            head = {"val": v, "next": head}
+        elif op == "尾插":
+            if head is None:
+                head = {"val": v, "next": None}
+            else:
+                cur = head
+                while cur["next"] is not None:
+                    cur = cur["next"]
+                cur["next"] = {"val": v, "next": None}
+        elif op == "查找":
+            cur = head
+            while cur is not None and cur["val"] != v:
+                cur = cur["next"]
+        elif op == "删除":
+            prev, cur = None, head
+            while cur is not None and cur["val"] != v:
+                prev, cur = cur, cur["next"]
+            if cur is not None:
+                if prev is None:
+                    head = cur["next"]
+                else:
+                    prev["next"] = cur["next"]
     return head`,
           fields: [
-            { key: 'vals', label: '依次插入的值', type: 'numlist', value: '3, 7, 4', minLen: 1, maxLen: 5 }
+            { key: 'ops', label: '操作序列（头插/尾插/查找/删除 + 值）', type: 'oplist', value: '头插 3, 头插 7, 尾插 4, 查找 7, 尾插 9, 删除 3, 查找 5', minLen: 1, maxLen: 12 }
           ],
-          makeData(v) { return v.vals; }
+          makeData(v) { return v.ops; }
         },
         {
           id: 'heap', name: '堆', entry: 'demo', renderer: 'heapViz',
