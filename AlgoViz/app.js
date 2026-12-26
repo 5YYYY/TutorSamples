@@ -928,7 +928,6 @@
           let light = false;
           if (prev && cur.length > prev.length && isTop) { fill = p.success; light = true; }
           else if (atPop && isTop) { fill = p.danger; light = true; }
-          else if (atPush && isTop) { fill = p.warning; light = true; }
           prims.push(R('sc' + k, cx - cw / 2, y, cw, chh - 4, fill, { r: 8, text: cur[k], light }));
         }
         if (n > 7) prims.push(Lb('more', cx - cw / 2 - 10, baseY - 7 * chh + chh / 2, '…', { color: p.muted, size: 12, weight: 600 }));
@@ -970,9 +969,9 @@
         const atEnq = atLine(env, 'queue.append(op)');
         const atDeq = atLine(env, 'queue.pop(0)');
         const op = env.frame && env.frame.locals && 'op' in env.frame.locals ? env.frame.locals.op : null;
+        const n = cur.length;
         const cw = fitRow(Math.max(n + (atEnq ? 1 : 0), 1) + (atDeq ? 1 : 0), 200, 12, 88, 38).w;
         const chh = 64, gap = 12;
-        const n = cur.length;
         const totalW = Math.max(n + (atEnq ? 1 : 0), 1) * (cw + gap) - gap;
         const startX = Math.max(90, (900 - totalW) / 2 + (atDeq ? cw / 2 : 0));
         const y = 210;
@@ -1042,7 +1041,6 @@
         const vals = chain(head, 12);
         const prevVals = chain(prevHead, 12);
         const prims = [];
-        prims.push(Lb('headlab', 70, 178, 'head', { color: p.muted, size: 14, weight: 600 }));
         if (!vals.length && !prevVals.length) {
           prims.push(Lb('empty', 500, 240, 'head = None（空链表）', { color: p.muted, size: 15 }));
         }
@@ -1093,8 +1091,10 @@
           prims.push(Ln('prevArr', px2, y + nodeH + 8, px2, y + nodeH + 22, { color: p.accent2, width: 2 }));
         }
         if (vals.length) {
-          prims.push(Lb('taillab', posOf(vals.length - 1) + nodeW / 2 + 20, y + nodeH + 26, 'next = None（表尾）', { color: p.muted, size: 14, weight: 600 }));
-          prims.push(Ln('headarrow', 88, 186, 88, y - 14, { color: p.accent, width: 2 }));
+          const hx = posOf(0);
+          prims.push(Lb('headlab', hx - 48, y + nodeH / 2, 'head', { color: p.muted, size: 14, weight: 600 }));
+          prims.push(Ln('headarrow', hx - 26, y + nodeH / 2, hx - 6, y + nodeH / 2, { color: p.accent, width: 2 }));
+          prims.push(Lb('taillab', posOf(vals.length - 1) + nodeW / 2 + 40, y + nodeH + 26, 'next = None（表尾）', { color: p.muted, size: 14, weight: 600 }));
         }
         const chainText = vals.length ? 'head → ' + vals.join(' → ') + ' → None' : 'head = None';
         let note = chainText;
