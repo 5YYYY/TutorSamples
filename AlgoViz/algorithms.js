@@ -568,9 +568,6 @@
     while node in prev:
         path.append(node)
         node = prev[node]
-    if found:
-        path.append(start)
-        path.reverse()
     return path`,
           fields: [
             { key: 'grid', label: '迷宫（0 通路 1 墙，行用 ; 分隔）', type: 'grid', value: '0 0 1 0 0; 0 1 0 1 0; 0 0 0 1 0; 0 1 0 0 0; 0 0 0 1 0' }
@@ -608,6 +605,94 @@
     if found:
         path.append(start)
         path.reverse()
+    return path`,
+          fields: [
+            { key: 'grid', label: '迷宫（0 通路 1 墙，行用 ; 分隔）', type: 'grid', value: '0 0 1 0 0; 0 1 0 1 0; 0 0 0 1 0; 0 1 0 0 0; 0 0 0 1 0' }
+          ],
+          makeData(v) { return v.grid; }
+        },
+        {
+          id: 'mazeDijkstra', name: 'Dijkstra 最短路', entry: 'demo', renderer: 'mazeSearchW', mode: 'dijkstra',
+          desc: '每次从未确定的格子挑 dist 最小的，逐格松弛，dist 表越填越准',
+          code: `def demo(grid):
+    # Dijkstra：dist=999 当作还没走到（相当于 ∞）
+    rows, cols = len(grid), len(grid[0])
+    start, end = (0, 0), (rows - 1, cols - 1)
+    dist = {}
+    prev = {}
+    done = set()
+    for r in range(rows):
+        for c in range(cols):
+            dist[(r, c)] = 999
+    dist[start] = 0
+    while True:
+        cur = None
+        best = 999
+        for cell in dist:
+            if cell not in done and dist[cell] < best:
+                best = dist[cell]
+                cur = cell
+        if cur is None or cur == end:
+            break
+        done.add(cur)
+        r, c = cur
+        for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nxt = (r + d[0], c + d[1])
+            if 0 <= nxt[0] < rows and 0 <= nxt[1] < cols and grid[nxt[0]][nxt[1]] == 0 and nxt not in done:
+                new = dist[cur] + 1
+                if new < dist[nxt]:
+                    dist[nxt] = new
+                    prev[nxt] = cur
+    path = []
+    node = end
+    while node in prev:
+        path.append(node)
+        node = prev[node]
+    path.append(start)
+    path.reverse()
+    return path`,
+          fields: [
+            { key: 'grid', label: '迷宫（0 通路 1 墙，行用 ; 分隔）', type: 'grid', value: '0 0 1 0 0; 0 1 0 1 0; 0 0 0 1 0; 0 1 0 0 0; 0 0 0 1 0' }
+          ],
+          makeData(v) { return v.grid; }
+        },
+        {
+          id: 'mazeAstar', name: 'A* 寻路', entry: 'demo', renderer: 'mazeSearchW', mode: 'astar',
+          desc: 'f = g + h（曼哈顿距离）：开放列表总挑 f 最小的，有方向感地扩散',
+          code: `def demo(grid):
+    # A*：g=起点到当前的真实步数，h=到终点的曼哈顿距离
+    rows, cols = len(grid), len(grid[0])
+    start, end = (0, 0), (rows - 1, cols - 1)
+    g = {start: 0}
+    open_ = {start}
+    prev = {}
+    while open_:
+        cur = None
+        best = 999
+        for cell in open_:
+            f = g[cell] + abs(cell[0] - end[0]) + abs(cell[1] - end[1])
+            if f < best:
+                best = f
+                cur = cell
+        if cur == end:
+            break
+        open_.discard(cur)
+        r, c = cur
+        for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nxt = (r + d[0], c + d[1])
+            if 0 <= nxt[0] < rows and 0 <= nxt[1] < cols and grid[nxt[0]][nxt[1]] == 0:
+                new = g[cur] + 1
+                if nxt not in g or new < g[nxt]:
+                    g[nxt] = new
+                    prev[nxt] = cur
+                    open_.add(nxt)
+    path = []
+    node = end
+    while node in prev:
+        path.append(node)
+        node = prev[node]
+    path.append(start)
+    path.reverse()
     return path`,
           fields: [
             { key: 'grid', label: '迷宫（0 通路 1 墙，行用 ; 分隔）', type: 'grid', value: '0 0 1 0 0; 0 1 0 1 0; 0 0 0 1 0; 0 1 0 0 0; 0 0 0 1 0' }

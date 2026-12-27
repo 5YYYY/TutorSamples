@@ -1960,6 +1960,109 @@
         return prims;
       }
     },
+    /* Dijkstra / A*：带数值的寻路 */
+    mazeSearchW: {
+      stats(item, env) {
+        const mode = item.mode || 'dijkstra';
+        if (mode === 'astar') {
+          const open = (backLocals(env, 'open_') || {}).open_;
+          const gLoc = (backLocals(env, 'g') || {}).g;
+          const ge = gLoc ? Object.keys(gLoc).length : 0;
+          return [
+            { label: '开放列表', value: open ? open.length : '—' },
+            { label: '已发现格子', value: gLoc ? ge : '—' },
+            { label: '当前帧', value: env.idx + 1 }
+          ];
+        }
+        const done = (backLocals(env, 'done') || {}).done;
+        const dist = (backLocals(env, 'dist') || {}).dist;
+        return [
+          { label: '已确定', value: done ? done.length : '—' },
+          { label: '已触及格子', value: dist ? Object.keys(dist).filter((k) => dist[k] < 999).length : '—' },
+          { label: '当前帧', value: env.idx + 1 }
+        ];
+      },
+      scene(env) {
+        const p = themeColors();
+        const mode = currentItem.mode || 'dijkstra';
+        const grid = (nearestLocals(env, 'grid') || {}).grid || null;
+        if (!grid) {
+          return [Lb('wait', 450, 230, '等待载入迷宫…', { color: p.muted, size: 15 })];
+        }
+        const rows = grid.length, cols = grid[0].length;
+        const end = [rows - 1, cols - 1];
+        const mh = (r, c) => Math.abs(r - end[0]) + Math.abs(c - end[1]);
+        const key = (r, c) => '(' + r + ', ' + c + ')';
+        // 用 backLocals（只向回搜索）：初始化阶段 dist/g 尚未定义时就显示空白，随代码逐格填充
+        const dist = mode === 'dijkstra' ? ((backLocals(env, 'dist') || {}).dist || null) : null;
+        const gmap = mode === 'astar' ? ((backLocals(env, 'g') || {}).g || null) : null;
+        const val = mode === 'dijkstra' ? dist : gmap;
+        const done = mode === 'dijkstra' ? ((backLocals(env, 'done') || {}).done || null) : null;
+        const openS = mode === 'astar' ? ((backLocals(env, 'open_') || {}).open_ || null) : null;
+        const prevM = (nearestLocals(env, 'prev') || {}).prev || null;
+        const path = (backLocals(env, 'path') || {}).path || null;
+        const curLoc = backLocals(env, 'cur');
+        const cur = curLoc && curLoc.cur ? curLoc.cur : null;
+        const cs = Math.min(64, 380 / Math.max(rows, cols));
+        const gx = (900 - cols * cs) / 2 - 40;
+        const gy = (460 - rows * cs) / 2 + 14;
+        const isDone = (r, c) => done && done.some((cell) => cell[0] === r && cell[1] === c);
+        const isOpen = (r, c) => openS && openS.some((cell) => cell[0] === r && cell[1] === c);
+        const inPath = (r, c) => path && path.some((cell) => cell[0] === r && cell[1] === c);
+        const prims = [];
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const x = gx + c * cs, y = gy + r * cs;
+            let fill = 'rgba(35, 137, 195, .10)';
+            let text = '';
+            if (grid[r][c] === 1) fill = p.muted;
+            else {
+              const v = val ? val[key(r, c)] : undefined;
+              const filled = val && v !== undefined;
+              const touched = filled && v < 999;
+              if (mode === 'dijkstra') {
+                if (touched) fill = isDone(r, c) ? 'rgba(35, 137, 195, .40)' : 'rgba(33, 182, 168, .30)';
+              } else {
+                if (touched) fill = isOpen(r, c) ? 'rgba(33, 182, 168, .30)' : 'rgba(35, 137, 195, .40)';
+              }
+              text = filled ? (touched ? String(v) : '∞') : '';
+            }
+            if (inPath(r, c)) fill = p.success;
+            const prim = R('mc' + r + '_' + c, x + 2, y + 2, cs - 4, cs - 4, fill, { r: 6, text, textColor: '#fff', font: '700 15px Consolas, monospace', textY: cs / 2 + 3 });
+            if (r === 0 && c === 0 && !text) prim.text = 'S';
+            if (r === end[0] && c === end[1] && !text) prim.text = 'E';
+            if (prim.text && prim.text.length === 1) { prim.textColor = '#fff'; prim.font = '700 16px sans-serif'; }
+            prims.push(prim);
+          }
+        }
+        if (cur && !inPath(cur[0], cur[1])) {
+          prims.push(Ring('curring', gx + cur[1] * cs + cs / 2, gy + cur[0] * cs + cs / 2, cs / 2 - 2, { color: p.warning, width: 2.5 }));
+        }
+        const atInit = atLine(env, 'dist[(r, c)] = 999') || atLine(env, 'g = {start: 0}');
+        const atStart = atLine(env, 'dist[start] = 0');
+        const atScan = atLine(env, 'if cell not in done') || atLine(env, 'if f < best');
+        const atPick = atLine(env, 'if cur is None or cur == end') || atLine(env, 'if cur == end');
+        const atDone = atLine(env, 'done.add(cur)') || atLine(env, 'open_.discard(cur)');
+        const atRelax = atLine(env, 'dist[nxt] = new') || atLine(env, 'g[nxt] = new');
+        const atLoop = atLine(env, 'while True') || atLine(env, 'while open_');
+        let note = mode === 'dijkstra' ? '初始化 dist 表：逐格填入 ∞' : '初始化：起点 g = 0';
+        if (atInit) note = mode === 'dijkstra' ? '初始化 dist 表：逐格填入 ∞（999 代替），还没走到的格子都当作无穷远' : '起点 g = 0，加入开放列表';
+        else if (atStart) note = '起点 dist = 0，准备开始';
+        else if (atScan) note = mode === 'dijkstra' ? '正在扫描未确定的格子，找 dist 最小的…' : '正在开放列表中逐个算 f = g + h，挑最小的…';
+        else if (atPick && cur) note = cur[0] === end[0] && cur[1] === end[1] ? '选出终点 → 结束，回溯 prev 得最短路' : (mode === 'dijkstra' ? '选出未确定中 dist 最小的 ' + cur : '选出 f 最小的 ' + cur);
+        else if (atDone && cur) note = mode === 'dijkstra' ? cur + ' 的 dist 已确定（蓝色），开始看邻居' : cur + ' 移出开放列表（蓝色），开始看邻居';
+        else if (atRelax && cur) note = '松弛成功：邻居的 dist/g 更新为更小的值，并记下 prev';
+        else if (atLoop) note = mode === 'dijkstra' ? '新一轮：从未确定的格子里全局挑 dist 最小' : '新一轮：从开放列表里挑 f = g + h 最小';
+        else if (path) note = '完成！最短路长 ' + path.length + ' 步：' + path.map((c) => '(' + c[0] + ',' + c[1] + ')').join('→');
+        prims.push(Lb('note', 46, 26, note, { color: p.text, size: 17, weight: 600, align: 'left' }));
+        const legend = mode === 'dijkstra'
+          ? '深蓝 = dist 已确定　青 = 已触及待定　格内数字 = dist　绿 = 最短路　橙框 = 当前处理'
+          : '青 = 开放列表（待挑 f 最小）　深蓝 = 已处理　格内数字 = g（真实步数）　绿 = 最短路　橙框 = 当前处理';
+        prims.push(Lb('legend', 46, 448, legend, { color: p.muted, size: 13, align: 'left' }));
+        prims.push(Lb('hint2', 46, 52, mode === 'dijkstra' ? '每轮全局挑最小的 → 慢但稳；A* 用启发函数 h 提前朝终点方向找' : 'h = |行差| + |列差|（曼哈顿距离），f = g + h；h 只估算不走墙', { color: p.muted, size: 13, align: 'left' }));
+        return prims;
+      }
+    },
     /* 顺序查找 */
     linearSearch: {
       stats(item, env) {
