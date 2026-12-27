@@ -290,10 +290,10 @@
           makeData(v) { return v.n; }
         },
         {
-          id: 'treeWalk', name: '二叉树遍历', entry: 'demo', renderer: 'treeWalk',
-          desc: '先序遍历：根 → 左子树 → 右子树',
+          id: 'treePre', name: '二叉树遍历（前序）', entry: 'demo', renderer: 'treeWalk', order: 'pre',
+          desc: '前序遍历：根 → 左子树 → 右子树',
           code: `def demo():
-    # 二叉树：先序遍历（根 → 左 → 右）
+    # 二叉树：前序遍历（根 → 左 → 右）
     tree = {"v": 1, "l": {"v": 2, "l": None,
                           "r": {"v": 4, "l": None, "r": None}},
             "r": {"v": 3, "l": None, "r": None}}
@@ -304,6 +304,46 @@
         order.append(t["v"])
         walk(t["l"])
         walk(t["r"])
+    walk(tree)
+    return order`,
+          fields: [],
+          makeData() { return null; }
+        },
+        {
+          id: 'treeIn', name: '二叉树遍历（中序）', entry: 'demo', renderer: 'treeWalk', order: 'in',
+          desc: '中序遍历：左子树 → 根 → 右子树',
+          code: `def demo():
+    # 二叉树：中序遍历（左 → 根 → 右）
+    tree = {"v": 1, "l": {"v": 2, "l": None,
+                          "r": {"v": 4, "l": None, "r": None}},
+            "r": {"v": 3, "l": None, "r": None}}
+    order = []
+    def walk(t):
+        if t is None:
+            return
+        walk(t["l"])
+        order.append(t["v"])
+        walk(t["r"])
+    walk(tree)
+    return order`,
+          fields: [],
+          makeData() { return null; }
+        },
+        {
+          id: 'treePost', name: '二叉树遍历（后序）', entry: 'demo', renderer: 'treeWalk', order: 'post',
+          desc: '后序遍历：左子树 → 右子树 → 根',
+          code: `def demo():
+    # 二叉树：后序遍历（左 → 右 → 根）
+    tree = {"v": 1, "l": {"v": 2, "l": None,
+                          "r": {"v": 4, "l": None, "r": None}},
+            "r": {"v": 3, "l": None, "r": None}}
+    order = []
+    def walk(t):
+        if t is None:
+            return
+        walk(t["l"])
+        walk(t["r"])
+        order.append(t["v"])
     walk(tree)
     return order`,
           fields: [],
@@ -327,6 +367,45 @@
     return stack`,
           fields: [
             { key: 'ops', label: '操作序列（正=入栈，负=出栈）', type: 'numlist', value: '1, 2, -1, 3, 4, -1', minLen: 1, maxLen: 14 }
+          ],
+          makeData(v) { return v.ops; }
+        },
+        {
+          id: 'heap', name: '堆', entry: 'demo', renderer: 'heapViz',
+          desc: '一维数组上的最小堆（等价于 heapq）：入堆上浮、出堆下沉，堆顶永远最小',
+          code: `def demo(ops):
+    # 最小堆：正数=入堆，负数=出堆（等价于 heapq.heappush / heappop）
+    h = []
+    for op in ops:
+        if op > 0:
+            h.append(op)
+            i = len(h) - 1
+            while i > 0:
+                parent = (i - 1) // 2
+                if h[i] < h[parent]:
+                    h[i], h[parent] = h[parent], h[i]
+                    i = parent
+                else:
+                    break
+        elif h:
+            h[0], h[-1] = h[-1], h[0]
+            out = h.pop()
+            i = 0
+            while True:
+                small = i
+                left = 2 * i + 1
+                right = 2 * i + 2
+                if left < len(h) and h[left] < h[small]:
+                    small = left
+                if right < len(h) and h[right] < h[small]:
+                    small = right
+                if small == i:
+                    break
+                h[i], h[small] = h[small], h[i]
+                i = small
+    return h`,
+          fields: [
+            { key: 'ops', label: '操作序列（正=入堆，负=出堆）', type: 'numlist', value: '5, 3, 8, 1, 9, 2, -1, 4, -1', minLen: 1, maxLen: 14 }
           ],
           makeData(v) { return v.ops; }
         },
@@ -456,23 +535,6 @@
             { key: 'ops', label: '操作序列（写入 + 值 / 读取）', type: 'oplist', value: '写入 1, 写入 2, 写入 3, 读取, 读取, 写入 4, 写入 5, 写入 6, 写入 7, 读取, 写入 8, 写入 9', minLen: 1, maxLen: 20 }
           ],
           makeData(v) { return { __args__: [v.ops, v.cap] }; }
-        },
-        {
-          id: 'heap', name: '堆', entry: 'demo', renderer: 'heapViz',
-          desc: 'heapq 最小堆：堆顶永远最小，入堆上浮、出堆下沉',
-          code: `import heapq
-
-def demo(nums):
-    # 堆：heapq 最小堆
-    h = []
-    for x in nums:
-        heapq.heappush(h, x)
-    smallest = heapq.heappop(h)
-    return smallest`,
-          fields: [
-            { key: 'nums', label: '依次入堆的数', type: 'numlist', value: '5, 3, 8, 1, 9, 2', minLen: 1, maxLen: 10 }
-          ],
-          makeData(v) { return v.nums; }
         }
       ], expandNote: null
     },

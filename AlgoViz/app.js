@@ -354,6 +354,7 @@
   let scenePrev = [], sceneCur = [];
   let animStart = 0;
   let rafId = null;
+  let rafFired = true;
 
   function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
 
@@ -477,14 +478,32 @@
   }
 
   function paintTick() {
+    rafFired = true;
     const t = Math.min(1, (performance.now() - animStart) / ANIM_MS);
-    paintScene(t);
+    try {
+      paintScene(t);
+    } catch (err) {
+      try {
+        // 动画帧异常时退化为直接绘制当前场景，避免 rafId 卡死导致画布冻结
+        for (const cur of sceneCur) drawPrim(canvasCtx, cur, 1, 0, 0);
+        if (window.__paintErrs) window.__paintErrs.push(String(err && err.message || err));
+      } catch (err2) { if (window.__paintErrs) window.__paintErrs.push(String(err2 && err2.message || err2)); }
+    }
     if (t < 1) rafId = requestAnimationFrame(paintTick);
     else rafId = null;
   }
   function startAnim() {
     animStart = performance.now();
+    // 兜底：页面被遮挡时 rAF 会被节流暂停，若 100ms 内 rAF 未触发则同步补画终态，
+    // 避免画布停留在旧帧或占位符（正常前台场景 rAF 优先触发，不会产生闪烁）
+    rafFired = false;
     if (rafId === null) rafId = requestAnimationFrame(paintTick);
+    setTimeout(() => {
+      if (!rafFired) {
+        try { paintScene(1); } catch (err) {}
+        rafId = null;
+      }
+    }, 100);
   }
 
   function drawPlaceholder(text) {
@@ -1423,13 +1442,13 @@
         const atBest = atLine(env, 'best = max(best, cur)');
         const n = nums.length;
         const lr = fitRow(n, 120, 16, 74, 40);
-        const cw = lr.w, startX = lr.startX, baseY = 250, H = 90;
+        const cw = lr.w, startX = lr.startX, baseY = 240, H = 70;
         const maxAbs = Math.max(...nums.map((v) => Math.abs(v)), 1);
         const prims = [];
         for (let ii = 0; ii < n; ii++) {
           const x2 = startX + ii * (cw + 16);
           const v = nums[ii];
-          const h = Math.max(14, Math.abs(v) / maxAbs * H);
+          const h = Math.max(12, Math.abs(v) / maxAbs * H);
           const neg = v < 0;
           let fill = neg ? 'rgba(220, 80, 80, .16)' : 'rgba(35, 137, 195, .16)';
           let stroke = null;
@@ -1440,13 +1459,13 @@
           prims.push(R('bar' + ii, x2, yTop, cw, h, fill, { r: 5, stroke, lw: 2.5, text: String(v), textColor: ii === k ? p.text : p.muted, font: '700 14px Consolas, monospace' }));
         }
         prims.push(Ln('axis', startX - 14, baseY, startX + n * (cw + 16), baseY, { color: p.line, width: 1.5 }));
-        // cur / best 卡
-        const cardY = 330;
+        // cur / best 卡（下移，避开负值柱子的下探范围）
+        const cardY = 372;
         const curDecide = cur !== null && x !== null && cur === x;
         prims.push(R('curCard', 250, cardY, 160, 64, 'rgba(213, 139, 37, .12)', { r: 10, text: 'cur = ' + (cur !== null ? cur : '…'), textColor: p.warning, font: '700 22px Consolas, monospace', textY: 40 }));
-        prims.push(Lb('curLab', 330, cardY - 14, '以当前位置结尾', { color: p.muted, size: 13 }));
+        prims.push(Lb('curLab', 330, cardY - 16, '以当前位置结尾', { color: p.muted, size: 13 }));
         prims.push(R('bestCard', 490, cardY, 160, 64, 'rgba(29, 155, 115, .12)', { r: 10, text: 'best = ' + (best !== null ? best : '…'), textColor: p.success, font: '700 22px Consolas, monospace', textY: 40 }));
-        prims.push(Lb('bestLab', 570, cardY - 14, '历史最大', { color: p.muted, size: 13 }));
+        prims.push(Lb('bestLab', 570, cardY - 16, '历史最大', { color: p.muted, size: 13 }));
         let note = 'best = cur = ' + nums[0] + '，从第 2 个元素开始扫描';
         if (atCur) note = 'cur = max(' + x + ', ' + (prevCur !== null ? prevCur : '?') + ' + ' + x + ')：接上 or 重新开始？';
         else if (atBest) note = curDecide ? 'cur == x → 前面的和是负收益，从 ' + x + ' 重新开始' : 'cur = ' + cur + ' → 接上前面的子数组' + (best !== null && cur > best ? '，刷新 best' : '');
@@ -1505,17 +1524,17 @@
             return null;
           });
           if (i >= 1) {
-            prims.push(Lb('iTag', sx + i * cw + cw / 2, 96, 'i ▾', { color: p.warning, size: 13, weight: 700 }));
-            prims.push(Ln('iArr', sx + i * cw + cw / 2, 104, sx + i * cw + cw / 2, 146, { color: p.warning, width: 2 }));
+            prims.push(Lb('iTag', sx + i * cw + cw / 2, 122, 'i ▾', { color: p.warning, size: 13, weight: 700 }));
+            prims.push(Ln('iArr', sx + i * cw + cw / 2, 130, sx + i * cw + cw / 2, 146, { color: p.warning, width: 2 }));
           }
           if (k >= 1) {
-            prims.push(Lb('kTag', sx + k * cw + cw / 2, 196, '▴ k（前缀指针）', { color: p.accent2, size: 13, weight: 700 }));
-            prims.push(Ln('kArr', sx + k * cw + cw / 2, 188, sx + k * cw + cw / 2, 168, { color: p.accent2, width: 2 }));
+            prims.push(Lb('kTag', sx + k * cw + cw / 2, 218, '▴ k（前缀）', { color: p.accent2, size: 13, weight: 700 }));
+            prims.push(Ln('kArr', sx + k * cw + cw / 2, 208, sx + k * cw + cw / 2, 196, { color: p.accent2, width: 2 }));
           }
-          prims.push(Lb('nxlab', 450, 268, 'next 表（最长相等前后缀）', { color: p.muted, size: 14 }));
+          prims.push(Lb('nxlab', 450, 284, 'next 表（最长相等前后缀）', { color: p.muted, size: 14 }));
           for (let ii = 0; ii < nxt.length; ii++) {
             const filled = ii < i || atBuild;
-            prims.push(R('nx' + ii, sx + ii * cw, 286, cw, 42, ii === i && atBuild ? 'rgba(213, 139, 37, .20)' : (filled ? 'rgba(33, 182, 168, .10)' : 'rgba(35, 137, 195, .06)'), { r: 6, text: ii < i || atBuild ? String(nxt[ii]) : '', textColor: p.text, font: '700 16px Consolas, monospace' }));
+            prims.push(R('nx' + ii, sx + ii * cw, 302, cw, 42, ii === i && atBuild ? 'rgba(213, 139, 37, .20)' : (filled ? 'rgba(33, 182, 168, .10)' : 'rgba(35, 137, 195, .06)'), { r: 6, text: ii < i || atBuild ? String(nxt[ii]) : '', textColor: p.text, font: '700 16px Consolas, monospace' }));
           }
           let note = '构建 next 表：k 指向前缀末尾，i 指向后缀末尾';
           if (atJumpB) note = 'p[i] ≠ p[k] → k 沿 next 回退（继承已匹配的前后缀）';
@@ -1524,37 +1543,37 @@
           prims.push(Lb('hint1', 46, 94, '橙 = i（后缀）　青 = k（前缀）；字符相等则 k+1，失配则 k 沿 next 跳', { color: p.muted, size: 13, align: 'left' }));
         } else {
           // 匹配阶段
-          prims.push(Lb('slab', 450, 108, '主串 s', { color: p.muted, size: 14 }));
-          const sx = drawChars(s.split(''), 130, 'sc', (ii) => {
+          const sx = drawChars(s.split(''), 136, 'sc', (ii) => {
             if (ii === i) return { fill: 'rgba(213, 139, 37, .20)', stroke: p.warning };
             if (hits.length && ii >= hits[hits.length - 1] && ii <= i) return { fill: 'rgba(29, 155, 115, .18)', stroke: p.success };
             return null;
           });
           const off = Math.max(0, i - Math.max(j, 0));
-          prims.push(Lb('plab', 450, 218, '模式串 p（对齐在 s[' + off + '] 起）', { color: p.muted, size: 14 }));
-          drawChars(pstr.split(''), 240, 'pm', (ii) => {
+          prims.push(Lb('plab', 450, 224, '模式串 p（对齐在 s[' + off + '] 起）', { color: p.muted, size: 14 }));
+          drawChars(pstr.split(''), 246, 'pm', (ii) => {
             if (j > 0 && ii < j) return { fill: 'rgba(29, 155, 115, .20)', stroke: p.success };
             if (ii === j) return { fill: 'rgba(213, 139, 37, .20)', stroke: p.warning };
             return null;
           });
           const pmx = (900 - pstr.length * cw) / 2;
-          prims.push(Ln('align', pmx, 232, pmx + pstr.length * cw, 232, { color: p.line, width: 1 }));
-          // j 指针
+          prims.push(Ln('align', pmx, 238, pmx + pstr.length * cw, 238, { color: p.line, width: 1 }));
+          // j 指针（标签放在格子下方，不嵌进元素）
           if (j >= 0) {
-            prims.push(Lb('jTag', pmx + j * cw + cw / 2, 290, 'j ▴', { color: p.warning, size: 13, weight: 700 }));
-            prims.push(Ln('jArr', pmx + j * cw + cw / 2, 282, pmx + j * cw + cw / 2, 264, { color: p.warning, width: 2 }));
+            prims.push(Lb('jTag', pmx + j * cw + cw / 2, 306, 'j ▴', { color: p.warning, size: 13, weight: 700 }));
+            prims.push(Ln('jArr', pmx + j * cw + cw / 2, 296, pmx + j * cw + cw / 2, 294, { color: p.warning, width: 2 }));
           }
           // next 表（底部静态）
-          prims.push(Lb('nxlab', 450, 330, 'next 表', { color: p.muted, size: 13 }));
+          prims.push(Lb('nxlab', 450, 344, 'next 表', { color: p.muted, size: 13 }));
           for (let ii = 0; ii < nxt.length; ii++) {
-            prims.push(R('nx' + ii, pmx + ii * cw, 348, cw, 38, 'rgba(33, 182, 168, .08)', { r: 5, text: String(nxt[ii]), textColor: p.text, font: '700 14px Consolas, monospace' }));
+            prims.push(R('nx' + ii, pmx + ii * cw, 362, cw, 38, 'rgba(33, 182, 168, .08)', { r: 5, text: String(nxt[ii]), textColor: p.text, font: '700 14px Consolas, monospace' }));
           }
           let note = '匹配阶段：i 永不回退，失配时 j 沿 next 回退';
           if (atHit) note = 'j == len(p) → 在位置 ' + (hits[hits.length - 1]) + ' 命中！j 回退继续找';
           else if (atJumpM) note = 's[' + i + '] ≠ p[' + j + '] → j 沿 next 回退到 ' + (j > 0 ? nxt[j - 1] : 0) + '（i 不动）';
           else if (j > 0) note = '已匹配 ' + j + ' 个字符，继续比较';
           prims.push(Lb('note', 46, 66, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
-          prims.push(Lb('hint1', 46, 94, '绿 = 已匹配段　橙 = 当前比较位；next 表让模式串"自己跳"，主串指针 i 从不回退', { color: p.muted, size: 13, align: 'left' }));
+          prims.push(Lb('hint1', 46, 94, '绿 = 已匹配段　橙 = 当前比较位；失配时 j 沿 next 跳，i 从不回退', { color: p.muted, size: 13, align: 'left' }));
+          prims.push(Lb('slab', 450, 114, '主串 s', { color: p.muted, size: 14 }));
         }
         return prims;
       }
@@ -1576,54 +1595,79 @@
         if (!h) {
           return [Lb('wait', 450, 230, '等待创建堆…', { color: p.muted, size: 15 })];
         }
-        const atPush = atLine(env, 'heappush');
-        const atPop = atLine(env, 'heappop');
-        const op = env.frame && env.frame.locals && 'x' in env.frame.locals ? env.frame.locals.x : null;
+        const loc = env.frame && env.frame.locals ? env.frame.locals : {};
+        const atAppend = atLine(env, 'h.append(op)');
+        const atParent = atLine(env, 'parent = (i - 1)');
+        const atUpSwap = atLine(env, 'h[i], h[parent]');
+        const atUpLoop = atLine(env, 'while i > 0');
+        const atIMoveUp = atLine(env, 'i = parent');
+        const atUpCmp = atLine(env, 'if h[i] < h[parent]');
+        const atUpSkip = atLine(env, 'else:');
+        const atSwapTop = atLine(env, 'h[0], h[-1]');
+        const atPopOut = atLine(env, 'out = h.pop()');
+        const atSmall = atLine(env, 'small = i');
+        const atDownSwap = atLine(env, 'h[i], h[small]');
+        const atDownLoop = atLine(env, 'while True');
+        const atIMoveDown = atLine(env, 'i = small');
+        const atDownCmpL = atLine(env, 'h[left] < h[small]');
+        const atDownCmpR = atLine(env, 'h[right] < h[small]');
+        const atDownBreak = atLine(env, 'if small == i');
+        const inUp = atParent || atUpSwap || atUpLoop || atIMoveUp || atUpCmp || atUpSkip;
+        const inDown = atSmall || atDownSwap || atDownLoop || atIMoveDown || atDownCmpL || atDownCmpR || atDownBreak;
         const n = h.length;
         const prims = [];
-        const maxLevel = n ? Math.floor(Math.log2(n)) : 0;
-        const levelH = Math.min(88, Math.max(56, (330 - 60) / Math.max(maxLevel, 1)));
-        const nodeR = Math.max(14, Math.min(25, 25 - maxLevel * 1.5));
-        const pos = [];
+        // 一维数组主视图
+        const row = fitRow(n, 110, 10, 64, 30);
+        const cellY = 200, cellH = 56;
         for (let i = 0; i < n; i++) {
-          const level = Math.floor(Math.log2(i + 1));
-          const idxIn = i - ((1 << level) - 1);
-          const count = 1 << level;
-          const spacing = Math.min(130, 640 / count);
-          pos.push({ x: 450 + (idxIn - (count - 1) / 2) * spacing, y: 178 + level * levelH });
+          let fill = 'rgba(35, 137, 195, .14)';
+          let stroke = null, lw = null;
+          if (prev && i >= prev.length) fill = 'rgba(29, 155, 115, .20)';
+          if (loc.i === i && (inUp || inDown)) { stroke = p.warning; lw = 2.5; }
+          if (atParent && loc.parent === i) fill = 'rgba(33, 182, 168, .22)';
+          if ((atSmall || atDownSwap) && loc.small === i && loc.small !== loc.i) fill = 'rgba(33, 182, 168, .22)';
+          prims.push(R('hc' + i, row.startX + i * (row.w + 10), cellY, row.w, cellH, fill, { r: 8, stroke, lw, text: String(h[i]), textColor: p.text, font: cellFont(row.w), textY: cellH / 2 + 8 }));
+          if (row.w >= 28) prims.push(Lb('hi' + i, row.startX + i * (row.w + 10) + row.w / 2, cellY + cellH + 16, i, { color: p.muted, size: 11, weight: 400 }));
         }
-        const dupCount = {};
-        for (const v of h) dupCount[v] = (dupCount[v] || 0) + 1;
-        const seen = {};
-        const nodeKey = (v, i) => {
-          seen[v] = (seen[v] || 0) + 1;
-          return dupCount[v] > 1 ? 'hn:' + v + '#' + seen[v] : 'hn:' + v;
-        };
-        for (let i = 1; i < n; i++) {
-          const par = (i - 1) >> 1;
-          prims.push(Ln('he' + i, pos[par].x, pos[par].y, pos[i].x, pos[i].y, { color: p.line, width: 2 }));
+        prims.push(Lb('hlab', 450, 150, '数组 h（一维存储，无分支）', { color: p.muted, size: 14 }));
+        // 指针标签：i 在格子上方，比较目标（parent/small）在格子下方
+        if (loc.i !== undefined && (inUp || inDown) && loc.i < n) {
+          const xi = row.startX + loc.i * (row.w + 10) + row.w / 2;
+          prims.push(Ln('iArr', xi, 176, xi, 198, { color: p.warning, width: 2 }));
+          prims.push(Lb('iTag', xi, 168, 'i ▾', { color: p.warning, size: 13, weight: 700 }));
         }
-        for (let i = 0; i < n; i++) {
-          let fill = p.accent;
-          let light = true;
-          if (prev && i >= prev.length) fill = p.success;
-          else if (prev && i < prev.length && h[i] !== prev[i]) fill = p.warning;
-          if (atPop && i === 0) fill = p.danger;
-          prims.push(Cir(nodeKey(h[i], i), pos[i].x, pos[i].y, nodeR, fill, h[i], { font: nodeR >= 20 ? '700 18px Consolas, monospace' : '700 13px Consolas, monospace' }));
+        if (inUp && loc.parent !== undefined && loc.parent < n) {
+          const xp = row.startX + loc.parent * (row.w + 10) + row.w / 2;
+          prims.push(Lb('pTag', xp, cellY + cellH + 34, '▴ parent', { color: p.accent2, size: 12, weight: 700 }));
         }
-        prims.push(Lb('arrlab', 60, 64, '数组存储：', { color: p.muted, size: 13, weight: 600, align: 'left' }));
-        const ha = fitRow(n, 210, 6, 44, 20);
-        for (let i = 0; i < n; i++) {
-          const x = ha.startX + i * (ha.w + 6);
-          prims.push(R('ha' + i, x, 46, ha.w, 32, 'rgba(35, 137, 195, .14)', { r: 6, text: h[i], font: ha.w >= 34 ? '700 15px Consolas, monospace' : '700 11px Consolas, monospace', textY: 21 }));
-          if (ha.w >= 28) prims.push(Lb('hai' + i, x + ha.w / 2, 90, i, { color: p.muted, size: 11, weight: 400 }));
+        if (inDown && loc.small !== undefined && loc.small !== loc.i && loc.small < n) {
+          const xs = row.startX + loc.small * (row.w + 10) + row.w / 2;
+          prims.push(Lb('sTag', xs, cellY + cellH + 34, '▴ small', { color: p.accent2, size: 12, weight: 700 }));
         }
-        if (atPop && n) prims.push(Ring('popring', pos[0].x, pos[0].y, nodeR + 7, { color: p.danger }));
-        const note = atPush && op !== null && op !== undefined ? 'heappush(' + op + ') → 入堆，比父节点小就上浮'
-          : (atPop ? 'heappop() → 即将取出堆顶最小值 ' + (n ? h[0] : '') + '，末尾元素补位后下沉'
-          : (n ? 'h = [' + h.join(', ') + ']，堆顶（最小）= ' + h[0] : '空堆，等待入堆'));
-        prims.push(Lb('note', 46, 128, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
-        prims.push(Lb('hint', 46, 154, '最小堆：每个节点 ≤ 它的孩子；绿色 = 新入堆　橙色 = 位置调整　红色 = 即将出堆', { color: p.muted, size: 13, align: 'left' }));
+        // 出堆：末尾被换出的值
+        if ((atSwapTop || atPopOut) && 'out' in loc) {
+          const xo = 450;
+          prims.push(R('outBox', xo - 70, 330, 140, 44, 'rgba(223, 93, 104, .16)', { r: 8, stroke: p.danger, lw: 2, text: '出堆 → ' + loc.out, textColor: p.danger, font: '700 16px Consolas, monospace', textY: 27 }));
+        }
+        let note = 'h = [' + h.join(', ') + ']';
+        if (atAppend) note = 'append(' + loc.op + ') → 新元素先放到末尾（绿），再与父节点比较上浮';
+        else if (atParent) note = '上浮检查：h[i] 与父节点 h[(i-1)//2] 比较，比父小就交换';
+        else if (atUpSwap) note = 'h[i] < h[parent] → 交换，i 跳到父位置继续上浮';
+        else if (atIMoveUp) note = 'i 跳到父位置 ' + loc.i + '，继续向上比较';
+        else if (atUpLoop) note = '上浮中：i=' + loc.i + '，只要 i>0 且比父节点小就一直向上';
+        else if (atUpCmp) note = '比较：h[i]=' + h[loc.i] + ' 与 h[parent]=' + h[loc.parent] + (h[loc.i] < h[loc.parent] ? ' → 更小，准备交换' : '');
+        else if (atUpSkip) note = 'h[i] ≥ h[parent] → 堆性质满足，上浮结束';
+        else if (atSwapTop) note = '出堆：堆顶最小值与末尾交换（红），数组长度 -1';
+        else if (atPopOut) note = '最小值 ' + loc.out + ' 离开数组，末尾元素补到堆顶后下沉';
+        else if (atSmall) note = '下沉：small 指向 i 与左右孩子 2i+1 / 2i+2 中最小者';
+        else if (atDownSwap) note = '孩子更小 → 交换下沉，i 跳到 small 继续';
+        else if (atIMoveDown) note = 'i 跳到 ' + loc.i + '，继续向下比较';
+        else if (atDownCmpL) note = loc.left < n ? '比较左孩子 h[' + loc.left + ']=' + h[loc.left] + ' 与当前最小 ' + h[loc.small] : '左孩子 ' + loc.left + ' 越界，跳过';
+        else if (atDownCmpR) note = loc.right < n ? '比较右孩子 h[' + loc.right + ']=' + h[loc.right] + ' 与当前最小 ' + h[loc.small] : '右孩子 ' + loc.right + ' 越界，跳过';
+        else if (atDownBreak) note = 'small == i → 比孩子都小或已是叶子，下沉结束';
+        else if (atDownLoop) note = '下沉中：i=' + loc.i + '，直到不小于两个孩子或成为叶子';
+        prims.push(Lb('note', 46, 66, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
+        prims.push(Lb('hint', 46, 94, '正数 = 入堆（append + 上浮），负数 = 出堆（换顶 + 下沉）；parent=(i-1)//2，孩子=2i+1、2i+2', { color: p.muted, size: 13, align: 'left' }));
         return prims;
       }
     },
@@ -1825,13 +1869,22 @@
         };
         walkDraw(tree);
         prims.push(Lb('orderlab', 450, 390, 'order = [' + order.join(', ') + ']', { color: p.muted, size: 13, weight: 700, mono: true }));
-        let note = 'walk(tree) → 先访问根，再递归左右子树';
-        if (atAppend && curV !== null && curV !== undefined) note = '访问节点 ' + curV + ' → 记入 order';
-        else if (atLeft) note = '先递归左子树 walk(t["l"])';
-        else if (atRight) note = '再递归右子树 walk(t["r"])';
-        else if (tLoc && tLoc.t === null) note = 't 是 None → 空子树，直接返回';
+        const ord = currentItem.order || 'pre';
+        const ordName = ord === 'pre' ? '前序' : (ord === 'in' ? '中序' : '后序');
+        const ordSeq = ord === 'pre' ? '根 → 左 → 右' : (ord === 'in' ? '左 → 根 → 右' : '左 → 右 → 根');
+        let note = 'walk(tree)：' + ordName + '遍历，顺序 ' + ordSeq;
+        if (atAppend && curV !== null && curV !== undefined) {
+          note = ord === 'pre' ? '一进来就访问根 ' + curV + ' → 记入 order（根 → 左 → 右）'
+            : (ord === 'in' ? '左子树全部记完 → 轮到根 ' + curV + ' → 记入 order（左 → 根 → 右）'
+              : '左右子树都记完 → 轮到根 ' + curV + ' → 记入 order（左 → 右 → 根）');
+        } else if (atLeft) {
+          note = ord === 'in' || ord === 'post' ? '先递归左子树 walk(t["l"])（左边的先记）' : '访问完根，先递归左子树 walk(t["l"])';
+        } else if (atRight) {
+          note = ord === 'post' ? '再递归右子树 walk(t["r"])（两个子树都完才轮到根）'
+            : (ord === 'in' ? '根已记入，再递归右子树 walk(t["r"])' : '左子树递归完，再递归右子树 walk(t["r"])');
+        } else if (tLoc && tLoc.t === null) note = 't 是 None → 空子树，直接返回';
         prims.push(Lb('note', 46, 424, note, { color: p.text, size: 17, weight: 600, align: 'left' }));
-        prims.push(Lb('hint', 46, 448, '橙圈 = 当前所在节点　绿色 = 已访问　中序位置 = 节点横向排序', { color: p.muted, size: 13, align: 'left' }));
+        prims.push(Lb('hint', 46, 448, '橙圈 = 当前所在节点　绿色 = 已记入 order　三个例子的区别只在 order.append 那行的位置', { color: p.muted, size: 13, align: 'left' }));
         return prims;
       }
     },
