@@ -1226,6 +1226,7 @@
     },
     /* 环形缓存：圆周格子 + head/tail 指针，% cap 回绕 */
     ringViz: {
+      surface() { return { w: 900, h: 500 }; },
       stats(item, env) {
         const loc = nearestLocals(env, 'buf') || {};
         const buf = loc.buf || null;
@@ -1255,32 +1256,37 @@
         const atWrapH = atLine(env, 'head = (head + 1) % cap');
         const atFull = atLine(env, 'if size < cap');
         const cap = buf.length;
-        const cx = 450, cy = 240, r0 = Math.min(160, 130 + cap * 4);
+        const cx = 450, cy = 240, r0 = Math.min(150, 120 + cap * 4);
         const prims = [];
-        const pos = (i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / cap; return { x: cx + r0 * Math.cos(a), y: cy + r0 * Math.sin(a) }; };
+        const ptAt = (i, rad) => { const a = -Math.PI / 2 + i * 2 * Math.PI / cap; return { x: cx + rad * Math.cos(a), y: cy + rad * Math.sin(a) }; };
+        const pos = (i) => ptAt(i, r0);
         const grew = prevBuf && buf.length === prevBuf.length;
         const changedIdx = atWrite ? tail : -1;
+        // head→tail 之间按环序数 size 个格子为有效数据区（绿色），其余为空槽（浅蓝）
+        const validIdx = new Set();
+        for (let k = 0; k < size; k++) validIdx.add((head + k) % cap);
         for (let i = 0; i < cap; i++) {
           const pt = pos(i);
           let fill = 'rgba(35, 137, 195, .10)';
           let stroke = p.accent;
-          if (buf[i] !== null && buf[i] !== undefined) fill = 'rgba(33, 182, 168, .14)';
+          if (validIdx.has(i)) { fill = 'rgba(46, 183, 109, .26)'; stroke = p.success || '#2eb76d'; }
           if (i === head && size > 0) { fill = 'rgba(33, 182, 168, .22)'; stroke = p.accent2; }
           if (i === tail) { stroke = p.warning; }
           if (i === changedIdx) { fill = 'rgba(213, 139, 37, .20)'; stroke = p.warning; }
           if (atRead && i === head) { fill = 'rgba(220, 80, 80, .18)'; stroke = '#dc5050'; }
           prims.push(Cir('rc' + i, pt.x, pt.y, Math.max(22, Math.min(30, 620 / cap / 2 + 14)), fill, buf[i] === null || buf[i] === undefined ? '' : String(buf[i]), { stroke, lw: i === head || i === tail ? 2.5 : 1.5, textColor: p.text, font: '700 18px Consolas, monospace' }));
         }
-        // head / tail 指针标签画在格子内侧（朝圆心），沿切向两侧分开，永不超出圆周
-        const unitIn = (pt) => ({ x: (cx - pt.x) / r0, y: (cy - pt.y) / r0 });
-        const unitTan = (pt) => ({ x: -(cy - pt.y) / r0, y: (cx - pt.x) / r0 });
-        const ph = pos(head), pt2 = pos(tail);
-        const hi = { x: ph.x + unitIn(ph).x * 30 + unitTan(ph).x * -42, y: ph.y + unitIn(ph).y * 30 + unitTan(ph).y * -42 };
-        const ti = { x: pt2.x + unitIn(pt2).x * 30 + unitTan(pt2).x * 42, y: pt2.y + unitIn(pt2).y * 30 + unitTan(pt2).y * 42 };
-        prims.push(Lb('headTag', hi.x, hi.y, 'head ▸', { color: p.accent2, size: 14, weight: 700 }));
-        prims.push(Ln('headArr', hi.x, hi.y, ph.x + unitIn(ph).x * 34, ph.y + unitIn(ph).y * 34, { color: p.accent2, width: 2 }));
-        prims.push(Lb('tailTag', ti.x, ti.y, 'tail ▸', { color: p.warning, size: 14, weight: 700 }));
-        prims.push(Ln('tailArr', ti.x, ti.y, pt2.x + unitIn(pt2).x * 34, pt2.y + unitIn(pt2).y * 34, { color: p.warning, width: 2 }));
+        // head 指针标签画在格子内侧（朝圆心的径向线上），tail 画在外侧；
+        // 两条引线对称等长（16px），均沿各自格子的径向射线、方向指向圆心；
+        // 文字与线端之间留 6px 空隙；head 与 tail 同格时靠内圈 / 外圈位置天然错开
+        const hPos = ptAt(head, r0 - 61);
+        const tPos = ptAt(tail, r0 + 61);
+        const hFrom = ptAt(head, r0 - 48), hIn = ptAt(head, r0 - 32);
+        const tEdge = ptAt(tail, r0 + 32), tTo = ptAt(tail, r0 + 48);
+        prims.push(Ln('headArr', hFrom.x, hFrom.y, hIn.x, hIn.y, { color: p.accent2, width: 2.5 }));
+        prims.push(Lb('headTag', hPos.x, hPos.y, 'head', { color: p.accent2, size: 14, weight: 700 }));
+        prims.push(Ln('tailArr', tEdge.x, tEdge.y, tTo.x, tTo.y, { color: p.warning, width: 2.5 }));
+        prims.push(Lb('tailTag', tPos.x, tPos.y, 'tail', { color: p.warning, size: 14, weight: 700 }));
         // 中心信息
         prims.push(Lb('ctr', cx, cy - 14, size + ' / ' + cap, { color: p.text, size: 22, weight: 700 }));
         prims.push(Lb('ctr2', cx, cy + 16, 'head=' + head + '　tail=' + tail, { color: p.muted, size: 14 }));
@@ -1296,7 +1302,7 @@
         else if (op === '写入') note = '尝试写入' + (v !== null ? ' ' + v : '');
         else if (op === '读取') note = '尝试读取';
         prims.push(Lb('note', 46, 66, note, { color: p.text, size: 18, weight: 600, align: 'left' }));
-        prims.push(Lb('hint1', 450, 452, '青色格 = head 待读　橙框 = tail 待写　红 = 正在读取；写满回绕后新数据写到开头空位', { color: p.muted, size: 13, align: 'center' }));
+        prims.push(Lb('hint1', 450, 486, '绿色格 = 有效数据（head→tail 区间）　浅蓝格 = 空槽　橙框 = tail 待写　红 = 正在读取', { color: p.muted, size: 13, align: 'center' }));
         return prims;
       }
     },
