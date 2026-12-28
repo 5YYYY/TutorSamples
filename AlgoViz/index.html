@@ -115,8 +115,8 @@
     .nav-cat.expanded .nav-item.extra { display: block; }
     .nav-empty { padding: 8px 26px; color: var(--subtle); font-size: 12px; font-style: italic; }
 
-    /* ===== 主区 ===== */
-    .main { max-width: 1180px; margin: 0 auto; padding: 14px 16px 30px; }
+    /* ===== 主区（去宽度上限，铺满窗口） ===== */
+    .main { padding: 14px 18px 30px; }
     .panel {
       background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md);
       padding: 12px 14px; box-shadow: var(--shadow);
@@ -147,6 +147,14 @@
 
     .split { display: grid; grid-template-columns: minmax(320px, 5fr) 7fr; gap: 12px; margin-top: 12px; align-items: stretch; }
     @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+    /* ===== 三栏工作区：代码 | 变量监控（窄） | 画布（宽） ===== */
+    .workgrid { display: grid; grid-template-columns: minmax(320px, 1.1fr) 300px minmax(0, 1.9fr); gap: 12px; margin-top: 12px; align-items: stretch; }
+    @media (max-width: 1199px) {
+      .workgrid { grid-template-columns: minmax(320px, 1fr) minmax(0, 2fr); }
+      .workgrid .varPanel { grid-column: 1 / -1; min-height: 0; }
+      .workgrid .varPanel .var-body { max-height: 380px; }
+    }
+    @media (max-width: 759px) { .workgrid { grid-template-columns: 1fr; } }
     #codePanel { min-height: 460px; display: flex; flex-direction: column; }
     #codeEditorHost { flex: 1; min-height: 400px; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--code-border, var(--line)); }
     #codeEditorHost .cm-editor { height: 100%; }
@@ -156,6 +164,30 @@
     #vizCanvasWrap.dragging { cursor: grabbing; user-select: none; }
     #zoomBadge { position: absolute; top: 8px; right: 12px; z-index: 5; background: rgba(23, 30, 45, .55); color: #fff; font-size: 12px; padding: 3px 10px; border-radius: 10px; pointer-events: none; backdrop-filter: blur(4px); }
     #vizCanvas { display: block; margin: auto; max-width: none; }
+
+    /* ===== 变量监控面板 ===== */
+    .varPanel { display: flex; flex-direction: column; min-height: 460px; min-width: 0; }
+    .varPanel .panel-label { align-items: center; }
+    .varPanel .panel-label .spacer2 { flex: 1; }
+    .varPanel.collapsed .var-body { display: none; }
+    .varPanel.collapsed { min-height: 0; }
+    .var-toggle { width: 26px; height: 26px; font-size: 12px; }
+    .var-body { flex: 1; overflow-y: auto; min-height: 0; max-height: 520px; padding: 2px 0 6px; font-size: 12.5px; }
+    .var-empty { color: var(--subtle); font-size: 12px; padding: 10px 4px; }
+    .var-row { display: flex; align-items: baseline; gap: 6px; padding: 3px 6px; border-radius: 6px; }
+    .var-row:hover { background: var(--surface-2); }
+    .var-row .caret { flex: 0 0 13px; width: 13px; cursor: pointer; color: var(--muted); font-size: 10px; user-select: none; }
+    .var-row .vname { color: var(--accent); font-weight: 700; font-family: var(--font-mono); }
+    .var-row .vsep { color: var(--subtle); }
+    .var-row .vval { color: var(--text); word-break: break-all; font-family: var(--font-mono); cursor: default; }
+    .var-row .vval.vt-num { color: var(--accent-2); }
+    .var-row .vval.vt-str { color: var(--success); }
+    .var-row .vval.vt-kw { color: var(--muted); font-style: italic; }
+    .var-row.v-add { background: rgba(29, 155, 115, .10); border-radius: 6px; }
+    .var-row.v-mod { background: rgba(213, 139, 37, .12); border-radius: 6px; }
+    .var-row.v-del { opacity: .55; }
+    .var-row.v-del .vname, .var-row.v-del .vval { text-decoration: line-through; }
+    .var-kids { margin-left: 18px; border-left: 1px dashed var(--line-strong); padding-left: 6px; }
 
     .bottom-grid { display: grid; grid-template-columns: 7fr 5fr; gap: 12px; margin-top: 12px; }
     @media (max-width: 900px) { .bottom-grid { grid-template-columns: 1fr; } }
@@ -238,13 +270,25 @@
       </div>
     </div>
 
-    <div class="split">
+    <div class="workgrid">
       <section class="panel" id="codePanel">
         <div class="panel-label">
           <span class="label-title">Python 代码（只读 · 当前行高亮）</span>
         </div>
         <div id="codeEditorHost"></div>
       </section>
+      <aside class="panel varPanel" id="varPanel">
+        <div class="panel-label">
+          <span class="label-title">🔍 变量监控</span>
+          <span class="badge" id="varFrameBadge">帧 —</span>
+          <span class="spacer2"></span>
+          <button class="icon-btn var-toggle" id="varToggle" title="折叠 / 展开面板">▾</button>
+        </div>
+        <div class="var-body">
+          <div class="var-empty" id="varEmpty">运行后此处实时显示当前帧的全部变量；<br>绿底 = 新增　橙底 = 修改　灰删除线 = 已消失</div>
+          <div id="varTree"></div>
+        </div>
+      </aside>
       <section class="panel" id="vizPanel">
         <div class="panel-label"><span class="label-title">可视化画面</span></div>
         <div id="vizCanvasWrap"><canvas id="vizCanvas" width="900" height="460"></canvas><span id="zoomBadge" title="滚轮缩放 · 左键拖拽平移 · 双击复位">100%</span></div>
@@ -269,7 +313,7 @@
   </main>
 
   <script src="vendor/code/code-editor.bundle.js"></script>
-  <script src="algorithms.js?v=20261228m"></script>
-  <script src="app.js?v=20261228x"></script>
+  <script src="algorithms.js?v=20261229a"></script>
+  <script src="app.js?v=20261229a"></script>
 </body>
 </html>

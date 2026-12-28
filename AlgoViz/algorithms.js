@@ -294,9 +294,10 @@
           desc: '前序遍历：根 → 左子树 → 右子树',
           code: `def demo():
     # 二叉树：前序遍历（根 → 左 → 右）
-    tree = {"v": 1, "l": {"v": 2, "l": None,
+    tree = {"v": 5, "l": {"v": 3, "l": {"v": 2, "l": {"v": 1, "l": None, "r": None}, "r": None},
                           "r": {"v": 4, "l": None, "r": None}},
-            "r": {"v": 3, "l": None, "r": None}}
+            "r": {"v": 8, "l": {"v": 7, "l": {"v": 6, "l": None, "r": None}, "r": None},
+                  "r": {"v": 9, "l": None, "r": None}}}
     order = []
     def walk(t):
         if t is None:
@@ -314,9 +315,10 @@
           desc: '中序遍历：左子树 → 根 → 右子树',
           code: `def demo():
     # 二叉树：中序遍历（左 → 根 → 右）
-    tree = {"v": 1, "l": {"v": 2, "l": None,
+    tree = {"v": 5, "l": {"v": 3, "l": {"v": 2, "l": {"v": 1, "l": None, "r": None}, "r": None},
                           "r": {"v": 4, "l": None, "r": None}},
-            "r": {"v": 3, "l": None, "r": None}}
+            "r": {"v": 8, "l": {"v": 7, "l": {"v": 6, "l": None, "r": None}, "r": None},
+                  "r": {"v": 9, "l": None, "r": None}}}
     order = []
     def walk(t):
         if t is None:
@@ -334,9 +336,10 @@
           desc: '后序遍历：左子树 → 右子树 → 根',
           code: `def demo():
     # 二叉树：后序遍历（左 → 右 → 根）
-    tree = {"v": 1, "l": {"v": 2, "l": None,
+    tree = {"v": 5, "l": {"v": 3, "l": {"v": 2, "l": {"v": 1, "l": None, "r": None}, "r": None},
                           "r": {"v": 4, "l": None, "r": None}},
-            "r": {"v": 3, "l": None, "r": None}}
+            "r": {"v": 8, "l": {"v": 7, "l": {"v": 6, "l": None, "r": None}, "r": None},
+                  "r": {"v": 9, "l": None, "r": None}}}
     order = []
     def walk(t):
         if t is None:

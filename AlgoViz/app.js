@@ -1827,10 +1827,11 @@
         let totalNodes = 0;
         (function cnt(node) { if (node && typeof node === 'object') { totalNodes++; cnt(node.l); cnt(node.r); } })(tree);
         const tSpacing = Math.min(145, (760 - 48) / Math.max(1, totalNodes - 1));
+        const nodeR = totalNodes > 6 ? 19 : 24;
         const layout = (node, depth) => {
           if (!node || typeof node !== 'object') return;
           layout(node.l, depth + 1);
-          pos[node.v] = { x: 90 + counter * tSpacing, y: 130 + depth * 95, node };
+          pos[node.v] = { x: 90 + counter * tSpacing, y: 96 + depth * 78, node };
           counter++;
           layout(node.r, depth + 1);
         };
@@ -1840,7 +1841,7 @@
           if (!node || typeof node !== 'object') return;
           for (const child of [node.l, node.r]) {
             if (child && typeof child === 'object') {
-              prims.push(Ln('te' + node.v + '-' + child.v, pos[node.v].x, pos[node.v].y + 24, pos[child.v].x, pos[child.v].y - 24, { color: p.line, width: 2 }));
+              prims.push(Ln('te' + node.v + '-' + child.v, pos[node.v].x, pos[node.v].y + nodeR, pos[child.v].x, pos[child.v].y - nodeR, { color: p.line, width: 2 }));
               link(child);
             }
           }
@@ -1856,9 +1857,9 @@
           let light = false;
           if (visited) { fill = p.success; light = true; }
           if (atAppend && curV === node.v) { fill = p.warning; light = true; }
-          prims.push(Cir('tn' + node.v, pp.x, pp.y, 24, fill, node.v, { textColor: light ? '#fff' : p.text }));
+          prims.push(Cir('tn' + node.v, pp.x, pp.y, nodeR, fill, node.v, { textColor: light ? '#fff' : p.text }));
           if (curV === node.v && !atAppend) {
-            prims.push(Ring('tring', pp.x, pp.y, 30, { color: atLeft || atRight ? p.accent2 : p.warning }));
+            prims.push(Ring('tring', pp.x, pp.y, nodeR + 6, { color: atLeft || atRight ? p.accent2 : p.warning }));
           }
         };
         const walkDraw = (node) => {
@@ -1884,7 +1885,7 @@
             : (ord === 'in' ? '根已记入，再递归右子树 walk(t["r"])' : '左子树递归完，再递归右子树 walk(t["r"])');
         } else if (tLoc && tLoc.t === null) note = 't 是 None → 空子树，直接返回';
         prims.push(Lb('note', 46, 424, note, { color: p.text, size: 17, weight: 600, align: 'left' }));
-        prims.push(Lb('hint', 46, 448, '橙圈 = 当前所在节点　绿色 = 已记入 order　三个例子的区别只在 order.append 那行的位置', { color: p.muted, size: 13, align: 'left' }));
+        prims.push(Lb('hint', 46, 448, '橙圈 = 当前所在节点　绿色 = 已记入 order　三个例子的区别只在 order.append 那行的位置' + (ord === 'in' ? '　提示：二叉搜索树中序遍历恰好有序' : ''), { color: p.muted, size: 13, align: 'left' }));
         return prims;
       }
     },
@@ -2454,6 +2455,7 @@
     $('console').textContent = '（运行中…）';
     scenePrev = []; sceneCur = [];
     drawPlaceholder('正在运行 Python…');
+    renderVarPanel();
     runCurrent();
   }
 
@@ -2511,6 +2513,118 @@
     $('playBtn').disabled = frames.length === 0;
     $('resetBtn').disabled = frames.length === 0;
   }
+  /* ============ 变量监控面板（纯前端渲染 frames[idx].locals） ============ */
+  const varState = { expanded: {} };
+  // 函数/模块对象不参与变量展示（worker 序列化形如 "<function demo.<.fib at 0x...>"）
+  const varSkipVal = (v) => typeof v === 'string' && /^<(function|module|method|builtin|generator|bound)/.test(v);
+
+  function varIsComplex(v) {
+    return v !== null && typeof v === 'object' && ((Array.isArray(v) && v.length) || (!Array.isArray(v) && Object.keys(v).length));
+  }
+  function varSummarize(v, maxLen) {
+    maxLen = maxLen || 110;
+    if (v === null) return 'None';
+    if (typeof v === 'boolean') return String(v);
+    if (typeof v === 'number') return String(v);
+    if (typeof v === 'string') return v.length > maxLen ? '"' + v.slice(0, maxLen) + '…"' : '"' + v + '"';
+    if (Array.isArray(v)) {
+      if (!v.length) return '[]';
+      const head = v.slice(0, 4).map((x) => varSummarize(x, 24)).join(', ');
+      return v.length > 4 ? '[' + head + ', …] (len ' + v.length + ')' : '[' + head + ']';
+    }
+    const keys = Object.keys(v);
+    if (!keys.length) return '{}';
+    const head = keys.slice(0, 3).map((k) => k + ': ' + varSummarize(v[k], 18)).join(', ');
+    return keys.length > 3 ? '{' + head + ', …} (len ' + keys.length + ')' : '{' + head + '}';
+  }
+  function varDeepEq(a, b) {
+    try { return JSON.stringify(a) === JSON.stringify(b); } catch (err) { return false; }
+  }
+  function varBuildRow(name, val, diffCls, path) {
+    const wrap = document.createElement('div');
+    const row = document.createElement('div');
+    row.className = 'var-row' + (diffCls ? ' ' + diffCls : '');
+    const complex = varIsComplex(val);
+    const expanded = !!varState.expanded[path];
+    const caret = document.createElement('span');
+    caret.className = 'caret';
+    caret.textContent = complex ? (expanded ? '▾' : '▸') : '';
+    row.appendChild(caret);
+    const nm = document.createElement('span');
+    nm.className = 'vname';
+    nm.textContent = name;
+    row.appendChild(nm);
+    const sep = document.createElement('span');
+    sep.className = 'vsep';
+    sep.textContent = '=';
+    row.appendChild(sep);
+    const vv = document.createElement('span');
+    vv.className = 'vval ' + (complex ? 'vt-ref' : (typeof val === 'number' ? 'vt-num' : (typeof val === 'boolean' ? 'vt-kw' : (val === null ? 'vt-kw' : (typeof val === 'string' ? 'vt-str' : 'vt-ref')))));
+    vv.textContent = complex && expanded ? JSON.stringify(val) : varSummarize(val);
+    row.appendChild(vv);
+    if (complex) {
+      const toggle = () => { varState.expanded[path] = !expanded; renderVarPanel(); };
+      caret.addEventListener('click', toggle);
+      vv.style.cursor = 'pointer';
+      vv.title = '点击展开 / 折叠';
+      vv.addEventListener('click', toggle);
+      const kidsWrap = document.createElement('div');
+      kidsWrap.className = 'var-kids';
+      kidsWrap.style.display = expanded ? 'block' : 'none';
+      const entries = (Array.isArray(val) ? val.map((x, i) => [String(i), x]) : Object.entries(val))
+        .filter(([k, v2]) => !varSkipVal(v2));
+      entries.forEach(([k, v2]) => kidsWrap.appendChild(varBuildRow(k, v2, '', path + '/' + k)));
+      wrap.appendChild(row);
+      wrap.appendChild(kidsWrap);
+    } else {
+      wrap.appendChild(row);
+    }
+    return wrap;
+  }
+  function renderVarPanel() {
+    const badge = $('varFrameBadge');
+    const empty = $('varEmpty');
+    const host = $('varTree');
+    if (!badge || !host) return;
+    const frame = frames[frameIdx] || null;
+    if (!frame || !frame.locals) {
+      badge.textContent = '帧 —';
+      if (empty) empty.style.display = 'block';
+      host.innerHTML = '';
+      return;
+    }
+    badge.textContent = '帧 ' + (frameIdx + 1);
+    if (empty) empty.style.display = 'none';
+    const cur = frame.locals;
+    const prevLoc = frameIdx > 0 && frames[frameIdx - 1] && frames[frameIdx - 1].locals ? frames[frameIdx - 1].locals : null;
+    // 过滤 Pyodide 模块级噪音（__name__ / __builtins__ 等 dunder 键）
+    const isDunder = (k) => /^__.*__$/.test(k);
+    const added = new Set(), changed = new Set(), removedKeys = [];
+    if (prevLoc) {
+      for (const k of Object.keys(cur)) {
+        if (isDunder(k)) continue;
+        if (!(k in prevLoc)) added.add(k);
+        else if (!varDeepEq(cur[k], prevLoc[k])) changed.add(k);
+      }
+      for (const k of Object.keys(prevLoc)) if (!(k in cur) && !isDunder(k)) removedKeys.push(k);
+    } else {
+      for (const k of Object.keys(cur)) if (!isDunder(k)) added.add(k);
+    }
+    host.innerHTML = '';
+    for (const k of Object.keys(cur)) {
+      if (isDunder(k) || varSkipVal(cur[k])) continue;
+      host.appendChild(varBuildRow(k, cur[k], added.has(k) ? 'v-add' : (changed.has(k) ? 'v-mod' : ''), k));
+    }
+    for (const k of removedKeys) {
+      if (prevLoc && k in prevLoc && !varSkipVal(prevLoc[k])) host.appendChild(varBuildRow(k, prevLoc[k], 'v-del', '__gone__' + k));
+    }
+  }
+  $('varToggle').addEventListener('click', () => {
+    const p = $('varPanel');
+    p.classList.toggle('collapsed');
+    $('varToggle').textContent = p.classList.contains('collapsed') ? '▸' : '▾';
+  });
+
   function renderFrame() {
     if (!canvasCtx || !currentItem) return;
     const renderer = RENDERERS[currentItem.renderer];
@@ -2544,6 +2658,7 @@
     });
     highlightCodeLine(env.frame ? env.frame.line : null);
     updateStepBadge();
+    renderVarPanel();
     startAnim();
     if (renderer.focus) {
       try { const pt = renderer.focus(env); if (pt) keepFocusVisible(pt.x, pt.y); } catch (err) {}
